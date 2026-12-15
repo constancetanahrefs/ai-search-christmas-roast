@@ -1,0 +1,312 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}Cleanup{% endblock %}
+{% block content %}
+{% set B = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium border border-control bg-surface-1 hover:bg-surface-2 text-primary' %}
+{% set BP = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium bg-accent hover:bg-accent-hover text-on-accent' %}
+{% set INP = 'w-full min-w-0 rounded-md border border-control bg-surface-sunken px-2 py-1.5 text-secondary focus:ring-1 focus:ring-accent focus:border-accent outline-none' %}
+{% set LAB = 'block text-caption text-subtle uppercase tracking-wide mt-3 mb-1' %}
+<div class="flex flex-wrap items-center gap-2 mb-2">
+  <a href="{{ url_for('ai_search_score.index') }}" class="text-link text-secondary hover:underline">← Queue</a>
+  <h1 class="text-lg font-semibold">Cleanup — <span id="h-brand">{{ s.brand_name or s.domain or 'new submission' }}</span></h1>
+  <a href="{{ url_for('ai_search_score.score_view', sid=s.id) }}" class="{{ B }} ml-auto" title="Scores for this submission: run the scoring or see the latest result.">Score</a>
+  <span id="status-pill" class="rounded-full px-2 py-0.5 text-caption border border-control text-subtle">{{ s.status|capitalize }}</span>
+</div>
+<div class="text-caption text-subtle mb-2">Source: <span class="rounded border border-dashed border-control px-1.5 py-0.5">{{ s.source }}</span>
+  {% for f in flags %}<span class="rounded border border-dashed border-control px-1.5 py-0.5 ml-1">{{ f }}</span>{% endfor %}</div>
+{% if others %}<div class="rounded-md border border-feedback-warning/40 bg-surface-1 px-3 py-2 text-caption mb-2">Same domain also in the queue as {% for o in others %}<a class="text-link hover:underline" href="{{ url_for('ai_search_score.cleanup', sid=o.id) }}">#{{ o.id }} ({{ o.source }})</a>{{ ', ' if not loop.last }}{% endfor %}. Keep the latest and delete the other.</div>{% endif %}
+
+
+{% if cp %}
+<section id="cp-sec" class="rounded-md border border-subtle bg-surface-1 p-3 mb-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="font-semibold">Custom prompts</div>
+    <span id="cp-pill" class="rounded-full px-2 py-0.5 text-caption border"></span>
+    <button type="button" id="cp-refresh" class="{{ B }} ml-auto" title="Re-reads the custom answers now and applies the 1 to 3 day rule (turns a platform off once it has answers).">Refresh</button>
+  </div>
+  <div id="cp-body" class="text-caption mt-1.5 space-y-0.5"></div>
+</section>
+{% endif %}
+{% if sugs %}
+<section id="sug-sec" class="rounded-md border border-subtle bg-surface-1 p-3 mb-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="font-semibold">Suggested fixes</div>
+    {% if verdict %}<span class="rounded-full px-2 py-0.5 text-caption border {{ {'safe':'border-feedback-success text-feedback-success','caveats':'border-feedback-warning text-feedback-warning','weak':'border-feedback-warning text-feedback-warning','fix':'border-feedback-error text-feedback-error'}[verdict] }}"
+      title="Pre-flight verdict (11 Dec check). Safe to run: no issue that changes the report. Run with caveats: a report will come out, but something must be disclosed or fixed (ambiguous name, thin data, size mismatch). Expect weak report: likely 'Not enough AI answers' or a main site under 50 visits a month. Fix input first: bad domain, no data, or a competitor that is not a business.">{{ vlabels[verdict] }}</span>{% endif %}
+    <span id="sug-count" class="text-caption text-subtle"></span>
+    <span class="ml-auto text-caption text-muted" title="Apply makes the change on this submission straight away (no need to press Save). 'Mark as handled' is for fixes done by hand, like re-picking competitors or running custom prompts. Dismiss hides a suggestion you disagree with. Every apply or dismiss is recorded in the cleanup log.">How this works ⓘ</span>
+  </div>
+  <div id="sugs" class="mt-2 space-y-2"></div>
+  <a href="{{ url_for('ai_search_score.cleanup_log') }}" class="text-caption text-link hover:underline">Cleanup log →</a>
+</section>
+{% endif %}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+<section class="rounded-md border border-subtle bg-surface-1 p-3 min-w-0">
+  <div class="font-semibold">Main website</div>
+  <label class="{{ LAB }}">Brand name</label><input id="brand" class="{{ INP }}">
+  <label class="{{ LAB }}">Main domain</label><input id="domain" class="{{ INP }}" placeholder="example.com">
+  <div class="text-caption text-muted mt-1">Submitted as (raw): <i id="raw" class="break-all">{{ s.raw_url or '—' }}</i></div>
+  <label class="{{ LAB }}">Scope</label>
+  <div class="flex flex-wrap items-center gap-3 text-secondary">
+    <label class="inline-flex items-center gap-1"><input type="radio" name="scope" value="domain"> Whole domain + subdomains</label>
+    <label class="inline-flex items-center gap-1"><input type="radio" name="scope" value="path"> Path only</label>
+  </div>
+  <input id="path" class="{{ INP }} mt-1" placeholder="/en/  (path, used when scope = path)">
+  <label class="{{ LAB }}">Brand Radar search names (1–3)</label>
+  <input id="names" class="{{ INP }}" placeholder="e.g. Birch Living, birchliving  (comma separated)">
+  <div class="text-caption text-muted mt-1">Specific names used to match the brand in Brand Radar. Use "Birch Living", not "Birch".</div>
+  <div class="flex flex-wrap items-center gap-3 mt-2 text-secondary">
+    <label class="inline-flex items-center gap-1"><input type="checkbox" id="amb"> Ambiguous name?</label>
+    <input id="cat" class="{{ INP }} flex-1 basis-32" placeholder="category / context word (mattress, analytics)">
+  </div>
+  <label class="{{ LAB }}">Portal password (read-only)</label>
+  <div class="rounded-md bg-surface-2 border border-subtle px-2 py-1.5"><code id="pw">{{ s.portal_password or '—' }}</code></div>
+  <label class="{{ LAB }}">Site Audit project ID (main site only)</label>
+  <input id="sa" inputmode="numeric" class="{{ INP }}" placeholder="paste the ID from Ahrefs">
+  <div class="text-caption text-muted mt-1">Create the project in Ahrefs yourself, then paste its numeric ID.</div>
+</section>
+
+<section class="rounded-md border border-subtle bg-surface-1 p-3 min-w-0">
+  <div class="flex items-center"><div class="font-semibold mr-auto">Competitors <span id="ccount" class="text-subtle font-normal"></span></div>
+    <button type="button" id="add-comp" class="{{ B }}">+ Add</button></div>
+  <div class="text-caption text-muted">3 to 5 recommended, at least 1 to mark ready. Extras beyond 5 are alternatives you can swap in.</div>
+  <div id="comps" class="mt-2 space-y-2"></div>
+  <div id="alts-wrap" class="mt-3 hidden"><div class="text-caption text-subtle uppercase tracking-wide mb-1">Alternatives</div><div id="alts" class="space-y-1"></div></div>
+  <div class="mt-3 rounded-md border border-subtle bg-surface-0 p-3">
+    <div class="font-semibold">Country</div>
+    <div id="detected" class="text-caption text-subtle mt-1"></div>
+    <div class="flex flex-wrap items-center gap-2 mt-2">
+      <select id="country" class="{{ INP }} flex-1 basis-40"><option value="">— not set —</option>
+        {% for c, n in countries.items() %}<option value="{{ c }}">{{ n }}</option>{% endfor %}</select>
+      <button type="button" id="detect" class="{{ B }}">Detect country</button>
+    </div>
+    <label class="inline-flex items-center gap-2 mt-2 text-secondary"><input type="checkbox" id="ww"> Also produce a <b>Worldwide</b> version of this report</label>
+    <div class="text-caption text-muted mt-1">Applies to the brand and all competitors together. Detection uses Ahrefs Site Explorer (read-only): top organic-traffic country of the main domain.</div>
+    <div id="det-msg" class="text-caption mt-1"></div>
+  </div>
+</section>
+</div>
+
+<section class="rounded-md border border-subtle bg-surface-1 p-3 mt-3">
+  <label class="block text-caption text-subtle uppercase tracking-wide mb-1">Notes</label>
+  <textarea id="notes" rows="3" class="{{ INP }}"></textarea>
+  {% if s.id %}<details class="mt-2 text-caption text-muted"><summary class="cursor-pointer">Raw competitors text as submitted</summary><div class="mt-1 whitespace-pre-wrap break-words" id="rawcomp"></div></details>{% endif %}
+</section>
+
+<div id="msgs" class="mt-3 text-secondary"></div>
+<div class="flex flex-wrap items-center gap-2 mt-2 sticky bottom-0 bg-surface-0 py-2">
+  <button id="save" class="{{ B }}">Save</button>
+  <button id="ready" class="{{ BP }}">Mark ready</button>
+  <button id="del" class="{{ B }} ml-auto text-feedback-error">Delete</button>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const S = {{ s|tojson }};
+const COUNTRIES = {{ countries|tojson }};
+const URLS = {save: "{{ url_for('ai_search_score.save', sid=s.id) }}", detect: "{{ url_for('ai_search_score.detect', sid=s.id) }}",
+  del: "{{ url_for('ai_search_score.delete_submission', sid=s.id) }}", queue: "{{ url_for('ai_search_score.index') }}", job: "{{ url_for('ai_search_score.job', jid=0) }}".replace(/0$/, '')};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function jfetch(url, opts) {
+  const r = await fetch(url, opts); const t = await r.text(); let j;
+  try { j = JSON.parse(t); } catch (e) { throw new Error('HTTP ' + r.status + ' (not JSON)'); }
+  if (!r.ok) throw new Error(j.error ? (j.details ? j.details.map(d => d.loc.join('.') + ': ' + d.msg).join('; ') : j.error) : 'HTTP ' + r.status);
+  return j;
+}
+const INPC = "w-full min-w-0 rounded-md border border-control bg-surface-sunken px-2 py-1.5 text-secondary focus:ring-1 focus:ring-accent focus:border-accent outline-none";
+const BC = "inline-flex items-center rounded-button px-2 py-1 text-caption border border-control bg-surface-1 hover:bg-surface-2 text-primary";
+let comps = S.competitors.map(c => ({...c}));
+$('brand').value = S.brand_name; $('domain').value = S.domain; $('path').value = S.path_note;
+document.querySelectorAll('[name=scope]').forEach(r => r.checked = r.value === S.scope);
+$('names').value = (S.search_names || []).join(', '); $('amb').checked = S.ambiguous; $('cat').value = S.category;
+$('sa').value = S.site_audit_project_id; $('notes').value = S.notes; $('ww').checked = S.worldwide; $('country').value = S.country;
+$('rawcomp').textContent = {{ (s.raw_comp or '')|tojson }} || '';
+
+function drawDetected() {
+  const d = S.country_detected;
+  $('detected').innerHTML = d ? `Detected: <b>${esc(COUNTRIES[d] || d.toUpperCase())}</b>${S.country_share ? ' (' + S.country_share + '% of organic traffic)' : ''}` : 'Not detected yet. Pick a country by hand or click Detect country.';
+}
+function drawComps() {
+  const act = comps.map((c, i) => [c, i]).filter(([c]) => !c.is_alternative), alt = comps.map((c, i) => [c, i]).filter(([c]) => c.is_alternative);
+  $('ccount').textContent = '(' + act.length + '/5)';
+  $('comps').innerHTML = act.map(([c, i], n) => `<div class="rounded-md border border-subtle p-2 bg-surface-0" data-i="${i}">
+    <div class="flex items-center gap-1 mb-1"><span class="text-caption text-subtle w-5">${n + 1}</span>
+      <span class="text-caption text-subtle mr-auto">${c.source === 'url' ? 'from submission' : 'manual'}</span>
+      <button type="button" class="${BC}" data-a="up" ${n === 0 ? 'disabled style="opacity:.4"' : ''}>↑</button>
+      <button type="button" class="${BC}" data-a="down" ${n === act.length - 1 ? 'disabled style="opacity:.4"' : ''}>↓</button>
+      <button type="button" class="${BC}" data-a="rm">Remove</button></div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">
+      <input class="${INPC}" data-k="name" placeholder="Name" value="${esc(c.name)}">
+      <input class="${INPC}" data-k="domain" placeholder="domain.com" value="${esc(c.domain)}"></div>
+    <input class="${INPC} mt-1" data-k="names" placeholder="Search names (1–3, comma separated)" value="${esc((c.search_names || []).join(', '))}">
+    <div class="flex flex-wrap items-center gap-2 mt-1 text-caption"><label class="inline-flex items-center gap-1"><input type="checkbox" data-k="amb" ${c.ambiguous ? 'checked' : ''}> Ambiguous name?</label>
+      <input class="${INPC} flex-1 basis-28" data-k="cat" placeholder="category word" value="${esc(c.category)}"></div></div>`).join('') || '<div class="text-caption text-muted">No competitors yet.</div>';
+  $('alts-wrap').classList.toggle('hidden', !alt.length);
+  $('alts').innerHTML = alt.map(([c, i]) => `<div class="flex items-center gap-2 text-secondary" data-i="${i}"><span class="truncate min-w-0 flex-1">${esc(c.name)} · ${esc(c.domain)}</span>
+    <button type="button" class="${BC}" data-a="swap" ${act.length >= 5 ? 'disabled style="opacity:.4"' : ''}>Use</button><button type="button" class="${BC}" data-a="rm">Remove</button></div>`).join('');
+}
+function readComps() {
+  document.querySelectorAll('#comps [data-i]').forEach(el => {
+    const c = comps[+el.dataset.i];
+    c.name = el.querySelector('[data-k=name]').value; c.domain = el.querySelector('[data-k=domain]').value;
+    c.search_names = el.querySelector('[data-k=names]').value.split(',').map(x => x.trim()).filter(Boolean);
+    c.ambiguous = el.querySelector('[data-k=amb]').checked; c.category = el.querySelector('[data-k=cat]').value;
+  });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  readComps();
+  const i = +b.closest('[data-i]').dataset.i, a = b.dataset.a;
+  const act = comps.map((c, k) => k).filter(k => !comps[k].is_alternative);
+  if (a === 'rm') comps.splice(i, 1);
+  else if (a === 'swap') comps[i].is_alternative = false;
+  else { const p = act.indexOf(i), q = a === 'up' ? p - 1 : p + 1; if (q >= 0 && q < act.length) { [comps[act[p]], comps[act[q]]] = [comps[act[q]], comps[act[p]]]; } }
+  drawComps();
+});
+$('add-comp').onclick = () => {
+  readComps();
+  if (comps.filter(c => !c.is_alternative).length >= 5) { say(['At most 5 competitors. Remove one first.'], 'err'); return; }
+  const firstAlt = comps.findIndex(c => c.is_alternative);
+  const nc = {name: '', domain: '', search_names: [], ambiguous: false, category: '', source: 'manual', raw_fragment: '', is_alternative: false};
+  if (firstAlt >= 0) comps.splice(firstAlt, 0, nc); else comps.push(nc);
+  drawComps();
+};
+function say(lines, kind, extra) {
+  const cls = kind === 'err' ? 'border-feedback-error text-feedback-error' : kind === 'warn' ? 'border-feedback-warning text-feedback-warning' : 'border-feedback-success text-feedback-success';
+  $('msgs').innerHTML = lines.length ? `<div class="rounded-md border ${cls} bg-surface-1 px-3 py-2"><ul class="list-disc pl-4">${lines.map(l => '<li>' + esc(l) + '</li>').join('')}</ul></div>` : '';
+}
+function payload(ready, confirm) {
+  readComps();
+  return {brand_name: $('brand').value, domain: $('domain').value, scope: document.querySelector('[name=scope]:checked')?.value || 'domain',
+    path_note: $('path').value, search_names: $('names').value.split(',').map(x => x.trim()).filter(Boolean), ambiguous: $('amb').checked,
+    category: $('cat').value, country: $('country').value, worldwide: $('ww').checked, site_audit_project_id: $('sa').value.trim(), notes: $('notes').value,
+    competitors: comps.map(c => ({name: c.name, domain: c.domain, search_names: c.search_names || [], ambiguous: !!c.ambiguous, category: c.category || '', source: c.source || 'manual', raw_fragment: c.raw_fragment || '', is_alternative: !!c.is_alternative})),
+    mark_ready: ready, confirm_few: !!confirm};
+}
+async function doSave(ready, confirm) {
+  try {
+    const j = await jfetch(URLS.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload(ready, confirm))});
+    if (j.needs_confirm) { if (window.confirm(j.warning)) return doSave(ready, true); say([j.warning + ' (not marked ready)'], 'warn'); return; }
+    if (!j.ok) { say(j.errors, 'err'); return; }
+    comps = j.s.competitors.map(c => ({...c})); drawComps();
+    $('pw').textContent = j.portal_password || '—'; $('h-brand').textContent = j.s.brand_name || j.s.domain;
+    $('status-pill').textContent = j.status[0].toUpperCase() + j.status.slice(1);
+    say([ready ? 'Marked ready.' : 'Saved.'].concat(j.warnings || []), (j.warnings || []).length ? 'warn' : 'ok');
+  } catch (e) { say([e.message], 'err'); }
+}
+$('save').onclick = () => doSave(false); $('ready').onclick = () => doSave(true);
+$('del').onclick = async () => { if (!confirm('Delete this submission?')) return; try { await jfetch(URLS.del, {method: 'POST'}); location.href = URLS.queue; } catch (e) { say([e.message], 'err'); } };
+$('detect').onclick = async () => {
+  const m = $('det-msg'); m.className = 'text-caption mt-1 text-subtle'; m.textContent = 'Asking Ahrefs Site Explorer…';
+  $('detect').disabled = true;
+  try {
+    await doSaveQuiet();
+    const j = await jfetch(URLS.detect, {method: 'POST'});
+    for (let k = 0; k < 120; k++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const p = await jfetch(URLS.job + j.job_id);
+      if (p.status === 'running') continue;
+      if (p.status === 'error') throw new Error(p.error);
+      if (p.result.none) { m.textContent = 'No organic traffic found for this domain. Manually add country (check the website for address, language and currency).'; break; }
+      S.country_detected = p.result.country; S.country_share = p.result.share; drawDetected();
+      $('country').value = p.result.country; m.textContent = 'Detected ' + p.country_name + '. Save to keep it.'; break;
+    }
+  } catch (e) { m.className = 'text-caption mt-1 text-feedback-error'; m.textContent = e.message; }
+  $('detect').disabled = false;
+};
+async function doSaveQuiet() {  // make sure the server has the current domain
+  const d = $('domain').value.trim(); if (!d) throw new Error('Enter the main domain first');
+  const j = await jfetch(URLS.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload(false))});
+  if (!j.ok) throw new Error(j.errors.join('; '));
+}
+drawDetected(); drawComps();
+
+const SUG_URL = "{{ url_for('ai_search_score.suggestion_op', gid=0, op='x') }}";
+let SUGS = {{ sugs|tojson }};
+let dirty = false;
+document.addEventListener('input', e => { if (!e.target.closest('#sugs')) dirty = true; });
+const SEV = {high: ['High', 'border-feedback-error text-feedback-error'], medium: ['Medium', 'border-feedback-warning text-feedback-warning'], low: ['Low', 'border-control text-subtle']};
+const SEV_TIP = {high: 'High: fix before running; the report would be wrong or empty.', medium: 'Medium: the report runs, but this lowers its quality or needs a note.', low: 'Low: for information; no change needed in most cases.'};
+function drawSugs() {
+  if (!$('sugs')) return;
+  const open = SUGS.filter(g => g.status === 'open');
+  $('sug-count').textContent = open.length ? `${open.length} open · ${SUGS.length - open.length} done` : `all ${SUGS.length} done`;
+  $('sugs').innerHTML = SUGS.map(g => {
+    const [sl, sc] = SEV[g.severity] || SEV.low, done = g.status !== 'open', a = g.action || {};
+    const btns = done
+      ? `<span class="text-caption text-subtle">${g.status === 'applied' ? 'Applied' : 'Dismissed'}${g.resolved_by ? ' by ' + esc(g.resolved_by) : ''}${g.resolved_at ? ' · ' + esc(g.resolved_at) : ''}</span><button type="button" class="${BC}" data-g="${g.id}" data-op="reopen">Undo</button>`
+      : `${a.label ? `<button type="button" class="inline-flex items-center rounded-button px-2 py-1 text-caption bg-accent hover:bg-accent-hover text-on-accent" data-g="${g.id}" data-op="apply" title="${a.type === 'run_custom_prompts' ? 'Creates the Brand Radar report. Nothing on this submission changes.' : a.type === 'todo' ? 'Use this once you have done the fix by hand.' : 'Changes this submission now.'}">${esc(a.label)}</button>` : `<button type="button" class="${BC}" data-g="${g.id}" data-op="apply" title="Advice only: nothing changes automatically. Use this once you have checked or fixed it.">Mark as handled</button>`}
+         <button type="button" class="${BC}" data-g="${g.id}" data-op="dismiss" title="You disagree or it does not apply. Recorded in the cleanup log.">Dismiss</button>`;
+    return `<div class="rounded-md border border-subtle bg-surface-0 p-2 ${done ? 'opacity-60' : ''}">
+      <div class="flex flex-wrap items-center gap-1.5"><span class="rounded px-1.5 py-0.5 text-micro border ${sc}" title="${SEV_TIP[g.severity] || ''}">${sl}</span>
+        <span class="rounded px-1.5 py-0.5 text-micro border border-dashed border-control text-subtle">${esc(g.kind_label)}</span>
+        <span class="font-medium text-secondary">${esc(g.title)}</span></div>
+      <div class="text-caption text-subtle mt-1"><b>Why:</b> ${esc(g.evidence)}</div>
+      <div class="text-caption mt-0.5"><b>Suggested fix:</b> ${esc(g.fix)}</div>
+      <div class="flex flex-wrap items-center gap-1.5 mt-1.5">${btns}<span class="ml-auto text-micro text-muted">${esc(g.source)}</span></div></div>`;
+  }).join('');
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-g]'); if (!b) return;
+  e.stopPropagation();
+  if (b.dataset.op === 'apply' && (((SUGS.find(x => String(x.id) === b.dataset.g) || {}).action || {}).type === 'run_custom_prompts')) {
+    if (!confirm(CP_CONFIRM)) return;
+    runCP(b); return;
+  }
+  if (dirty && b.dataset.op === 'apply' && !confirm('You have unsaved edits on this page. Applying reloads the form and drops them. Continue?')) return;
+  b.disabled = true;
+  try {
+    const j = await jfetch(SUG_URL.replace('/0/x', '/' + b.dataset.g + '/' + b.dataset.op), {method: 'POST'});
+    if (!j.ok) { say([j.error], 'err'); b.disabled = false; return; }
+    if (b.dataset.op === 'apply') { location.reload(); return; }
+    SUGS = j.sugs; drawSugs();
+  } catch (err) { say([err.message], 'err'); b.disabled = false; }
+}, true);
+drawSugs();
+
+const CP = {{ cp|tojson }};
+const CPC = {running: 'border-feedback-warning text-feedback-warning', chatgpt_done: 'border-feedback-warning text-feedback-warning', creating: 'border-feedback-warning text-feedback-warning', done: 'border-feedback-success text-feedback-success', no_aio: 'border-control text-subtle', error: 'border-feedback-error text-feedback-error'};
+function drawCP() {
+  if (!CP || !$('cp-sec')) return;
+  const p = $('cp-pill'); p.textContent = CP.label; p.className = 'rounded-full px-2 py-0.5 text-caption border ' + (CPC[CP.status] || 'border-control text-subtle');
+  const n = v => v === null || v === undefined ? 'not checked yet' : v;
+  $('cp-body').innerHTML =
+    (CP.report_url ? `<div><a class="text-link hover:underline" target="_blank" rel="noopener" href="${esc(CP.report_url)}">Open the Brand Radar report ↗</a> <span class="text-muted">(${esc(CP.report_id)}, country ${esc(CP.country.toUpperCase())})</span></div>` : '') +
+    `<div>Created ${esc(CP.created)} by ${esc(CP.created_by)}</div>` +
+    `<div>Answers so far: ChatGPT <b>${esc(n(CP.chatgpt))}</b>${CP.cg_off ? ' (off ' + esc(CP.cg_off) + ')' : ''} · AI Overviews <b>${esc(n(CP.aio))}</b>${CP.aio_off ? ' (off ' + esc(CP.aio_off) + ')' : ''} · last checked ${esc(CP.checked || 'never')}</div>` +
+    (CP.pilot ? '<div class="text-muted">Pilot report: switched off by hand, not by the automatic check.</div>' : '') +
+    (CP.note ? `<div class="text-muted">${esc(CP.note)}</div>` : '') +
+    (CP.error ? `<div class="text-feedback-error">${esc(CP.error)}</div>` : '') +
+    (CP.prompts.length ? `<details class="mt-1"><summary class="cursor-pointer text-subtle">${CP.prompts.length} prompts</summary><ol class="list-decimal pl-5 mt-1">${CP.prompts.map(x => '<li>' + esc(x) + '</li>').join('')}</ol></details>` : '');
+}
+if ($('cp-refresh')) $('cp-refresh').onclick = async () => {
+  const b = $('cp-refresh'); b.disabled = true; b.textContent = 'Checking…';
+  try {
+    const j = await jfetch("{{ url_for('ai_search_score.cp_refresh', sid=s.id) }}", {method: 'POST'});
+    for (let i = 0; i < 100; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const p = await jfetch(URLS.job + j.job_id);
+      if (p.status === 'error') throw new Error(p.error);
+      if (p.status === 'done') { location.reload(); return; }
+    }
+    throw new Error('Still checking; reload the page in a minute.');
+  } catch (e) { alert(e.message); b.disabled = false; b.textContent = 'Refresh'; }
+};
+drawCP();
+const CP_CONFIRM = 'Creates a Brand Radar report with 5 prompts on ChatGPT + AI Overviews in Ahrefs workspace #1. Uses ~10 prompt checks a day for 1–3 days.';
+async function runCP(b) {
+  b.disabled = true; b.textContent = 'Creating report…';
+  try {
+    const j = await jfetch(SUG_URL.replace('/0/x', '/' + b.dataset.g + '/apply'), {method: 'POST'});
+    if (!j.ok) { say([j.error], 'err'); b.disabled = false; b.textContent = 'Run custom prompts'; return; }
+    for (let i = 0; i < 120; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const p = await jfetch(URLS.job + j.job_id);
+      if (p.status === 'error') throw new Error(p.error);
+      if (p.status === 'done') { location.reload(); return; }
+    }
+    throw new Error('Still running; reload the page in a minute to see the status.');
+  } catch (err) { say([err.message], 'err'); b.disabled = false; b.textContent = 'Run custom prompts'; }
+}
+</script>
+{% endblock %}

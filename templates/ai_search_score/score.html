@@ -1,0 +1,159 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}Score — {{ s.brand_name }}{% endblock %}
+{% block content %}
+{% set B = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium border border-control bg-surface-1 hover:bg-surface-2 text-primary' %}
+{% set BP = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium bg-accent hover:bg-accent-hover text-on-accent' %}
+{% macro num(v, d=0) %}{% if v is none %}<span class="text-muted" title="Not available: not enough data for this pillar">n/a</span>{% else %}{{ ('%.' ~ d ~ 'f')|format(v) }}{% endif %}{% endmacro %}
+{% macro gradepill(g) %}{% if g %}<span class="rounded-full px-2 py-0.5 text-caption border {{ {'Leader':'border-feedback-success text-feedback-success','Strong':'border-feedback-success text-feedback-success','Average':'border-feedback-warning text-feedback-warning','Weak':'border-feedback-error text-feedback-error','Invisible':'border-feedback-error text-feedback-error'}[g] }}"
+  title="Grade words: Leader 80–100, Strong 65–79, Average 45–64, Weak 25–44, Invisible 0–24 (rounded score).">{{ g }}</span>{% endif %}{% endmacro %}
+
+<div class="flex flex-wrap items-center gap-2 mb-2">
+  <a href="{{ url_for('ai_search_score.scores_list') }}" class="text-link text-secondary hover:underline">← Scores</a>
+  <h1 class="text-lg font-semibold">Score — {{ s.brand_name }} <span class="text-subtle font-normal">{{ s.domain }}</span></h1>
+  {% if r %}<a href="{{ url_for('ai_search_score.report_overview', sid=s.id) }}" class="{{ BP }} ml-auto">Report</a>{% endif %}
+  <a href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}" class="{{ B }}{{ '' if r else ' ml-auto' }}">Cleanup</a>
+  {% if cur and cur.status == 'done' %}<button type="button" id="enrich" class="{{ B }}" title="Fills the report's extra modules (topics, sentiment, 6-month drift, keywords, Site Audit issues, traffic detail, mentions) for this run. Does not change scores. About 35–60 Ahrefs calls and a few cents of AI.">{{ 'Re-enrich' if enr_n else 'Enrich' }} run #{{ cur.id }}</button>{% endif %}
+  <button type="button" id="run" class="{{ BP }}" title="Runs the full scoring pipeline again (Ahrefs data + AI reading of every answer). Identical Ahrefs calls made today are reused. Takes 10–30 minutes.">{{ 'Re-score' if snaps else 'Score now' }}</button>
+</div>
+
+{% if cur and cur.status != 'done' %}
+<div id="prog" data-snap="{{ cur.id }}" data-status="{{ cur.status }}" class="rounded-md border {{ 'border-feedback-error' if cur.status=='error' else 'border-feedback-warning' }} bg-surface-1 px-3 py-2 text-secondary mb-3">
+  <b>{{ 'Scoring failed' if cur.status=='error' else 'Scoring in progress' }}</b> · <span id="prog-step">{{ cur.step }}</span>
+  <span class="text-caption text-subtle" id="prog-meta">· Ahrefs calls {{ cur.ahrefs_calls }} ({{ cur.ahrefs_cached }} reused) · AI reads {{ cur.llm_calls }} · ${{ '%.2f'|format(cur.llm_cost) }}</span>
+  {% if cur.status=='error' %}<pre class="text-caption whitespace-pre-wrap mt-1 max-h-40 overflow-auto">{{ cur.error[:1500] }}</pre>{% endif %}
+</div>
+{% endif %}
+
+<div id="enr" class="text-caption text-subtle mb-2" data-snap="{{ cur.id if cur else '' }}" data-status="{{ enr.get('status','none') }}">{% if cur and cur.status == 'done' %}{% if enr_n %}Report extras: {{ enr_n }} modules filled{% if enr.get('total') %} · {{ enr.total.calls }} Ahrefs calls · AI ${{ '%.3f'|format(enr.total.llm_cost) }}{% endif %}{% if enr.get('errors') %} · <span class="text-feedback-error">{{ enr.errors|length }} failed: {{ enr.errors.keys()|join(', ') }}</span>{% endif %}{% else %}Report extras: not filled yet{% endif %}{% if enr.get('status') == 'running' %} · <b id="enr-step">running: {{ enr.get('step','') }}</b>{% endif %}{% endif %}</div>
+{% if r %}
+{% set brand = r.sites[0] %}
+<section class="rounded-md border border-subtle bg-surface-1 p-3 mb-3">
+  <div class="flex flex-wrap items-baseline gap-3">
+    <div class="text-4xl font-semibold" title="AI Search Score for the brand: weighted average of the pillars with enough data (weights re-scaled to 100%).">{% if brand.overall is not none %}{{ brand.overall|round|int }}{% else %}<span class="text-muted text-2xl">No score</span>{% endif %}</div>
+    {{ gradepill(brand.grade) }}
+    <div class="text-caption text-subtle">Country: <b>{{ (r.country or 'Worldwide')|upper }}</b> <span title="{{ r.country_note }}">ⓘ</span> · Run {{ fmt(cur.finished_at) }} UTC · Ahrefs calls {{ cur.ahrefs_calls }} ({{ cur.ahrefs_cached }} reused) · AI reads {{ cur.llm_calls }} (${{ '%.2f'|format(cur.llm_cost) }})</div>
+  </div>
+  {% if brand.overall is none and brand.overall_raw is not none %}<div class="text-caption text-subtle mt-1">Computed but not issued: {{ brand.overall_raw|round|int }} (see flags)</div>{% endif %}
+  {% for f in brand.flags %}<div class="text-caption text-feedback-warning mt-1">⚑ {{ f }}</div>{% endfor %}
+  {% for m in r.set_messages %}<div class="text-caption text-feedback-info mt-1">ℹ {{ m }}</div>{% endfor %}
+  <div class="text-caption text-muted mt-1">Compared with the competitors the submitter named.</div>
+</section>
+
+<section class="rounded-md border border-subtle bg-surface-1 p-3 mb-3 overflow-x-auto">
+  <div class="font-semibold mb-2">All sites</div>
+  <table class="w-full text-secondary min-w-[760px]">
+    <thead><tr class="text-caption text-subtle text-left border-b border-subtle">
+      <th class="py-1 pr-2">Site</th><th class="py-1 px-2" title="Overall score (P5 only exists for the brand, so competitor scores use six pillars).">Score</th>
+      {% for k in ['P1','P2','P3','P4','P5','P6','P7'] %}<th class="py-1 px-2 whitespace-nowrap" title="{{ PT[k] }}">{{ k }} {{ PL[k] }} ⓘ</th>{% endfor %}
+      <th class="py-1 px-2" title="AI answers that name the site (Brand Radar full index, latest snapshot): ChatGPT / AI Overviews (tracker + keyword index).">Mentions ⓘ</th>
+      <th class="py-1 px-2" title="Answers in the 200-answer pool where the site is the subject (described, compared, listed or recommended), as read by the AI: ChatGPT / AI Overviews.">Subject answers ⓘ</th>
+    </tr></thead>
+    <tbody>
+    {% for st in r.sites %}
+    <tr class="border-b border-subtle {{ 'font-semibold' if st.role=='brand' }}">
+      <td class="py-1 pr-2">{{ st.name }} <span class="text-caption text-subtle font-normal">{{ st.domain }}</span>{% if st.flags %} <span class="text-feedback-warning" title="{{ st.flags|join(' · ') }}">⚑</span>{% endif %}</td>
+      <td class="py-1 px-2">{% if st.overall is not none %}{{ st.overall|round|int }} {{ gradepill(st.grade) }}{% else %}<span class="text-muted" title="{{ st.flags|join(' · ') }}">—{% if st.overall_raw is not none %} ({{ st.overall_raw|round|int }}){% endif %}</span>{% endif %}</td>
+      {% for k in ['P1','P2','P3','P4','P5','P6','P7'] %}<td class="py-1 px-2">{{ num(st.pillars[k]) }}</td>{% endfor %}
+      <td class="py-1 px-2 whitespace-nowrap">{{ st.mentions.chatgpt }} / {{ st.mentions.aio }}{% if st.ambiguous_auto %} <span class="text-feedback-warning text-caption" title="Raw name matches {{ st.mentions_raw.chatgpt }} / {{ st.mentions_raw.aio }}; scaled down because only {{ (st.ambiguous_auto*100)|round|int }}% of the sampled answers are about this site.">(scaled)</span>{% endif %}</td>
+      <td class="py-1 px-2 whitespace-nowrap">{{ st.subject_answers.chatgpt }} / {{ st.subject_answers.aio }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+<section class="rounded-md border border-subtle bg-surface-1 p-3 min-w-0">
+  <div class="font-semibold" title="{{ PT['P2'] }}">P2 · How AI positions each site ⓘ</div>
+  <table class="w-full text-secondary mt-1"><thead><tr class="text-caption text-subtle text-left"><th>Site</th>
+    <th title="Named best or first choice, in a recommended shortlist with positive framing, or described as popular, widely used, well established or trusted by many users.">Recommended ⓘ</th>
+    <th title="Named neutrally among options, in passing, as an example or a comparison target.">Mentioned ⓘ</th>
+    <th title="Warned against, called worse, or named as a poor fit.">Discouraged ⓘ</th></tr></thead><tbody>
+  {% for st in r.sites %}<tr class="border-t border-subtle"><td>{{ st.name }}</td><td>{{ st.p2.recommended }}{% if st.p2.pct_recommended is not none %} <span class="text-caption text-subtle">({{ (st.p2.pct_recommended*100)|round|int }}%)</span>{% endif %}</td><td>{{ st.p2.mentioned }}</td><td>{{ st.p2.discouraged }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% if brand.p2.quotes %}<div class="text-caption text-subtle mt-2">What AI says about {{ brand.name }}:</div>
+  {% for q in brand.p2.quotes %}<div class="text-caption mt-1"><span class="rounded px-1 border border-control">{{ q.label }}</span> <span class="text-subtle">{{ plat[q.platform] }} · “{{ q.question[:80] }}”</span><br>“{{ q.quote }}”</div>{% endfor %}{% endif %}
+</section>
+
+<section class="rounded-md border border-subtle bg-surface-1 p-3 min-w-0">
+  <div class="font-semibold" title="{{ PT['P3'] }}">P3 · What AI agrees on about {{ brand.name }} ⓘ</div>
+  {% if brand.p3.platforms %}
+  <table class="w-full text-secondary mt-1"><thead><tr class="text-caption text-subtle text-left"><th>Question</th>{% for p in brand.p3.platforms %}<th>{{ plat[p] }}</th>{% endfor %}</tr></thead><tbody>
+  {% for q, kind, ql in qs %}<tr class="border-t border-subtle align-top"><td class="pr-2">{{ ql }}</td>
+    {% for p in brand.p3.platforms %}{% set c = brand.p3.cells.get(p ~ '|' ~ q) %}<td class="pr-2 text-caption">
+      {% if c and c.agree is not none %}<b>{{ (c.agree*100)|round|int }}%</b> agree <span class="text-subtle">({{ c.n }} answers)</span><br>{{ (c.consensus or [])|join(' · ') }}{% else %}<span class="text-muted">not stated</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}
+  </tbody></table>
+  {% else %}<div class="text-caption text-muted mt-1">Fewer than 15 subject answers on both platforms, so P3 has no data for the brand.</div>{% endif %}
+  {% if r.custom_prompt_facts %}<div class="text-caption text-subtle mt-2">From the brand's custom prompts (shown, not scored):</div>
+  {% for f in r.custom_prompt_facts %}<div class="text-caption mt-1"><span class="text-subtle">{{ plat[f.platform] }} · {{ f.question }}</span> — {{ f.what_it_does }}{% if f.pricing and f.pricing != 'not stated' %} · Pricing: {{ f.pricing }}{% endif %}</div>{% endfor %}{% endif %}
+</section>
+
+<section class="rounded-md border border-subtle bg-surface-1 p-3 min-w-0">
+  <div class="font-semibold">P4 · P6 · P7 raw numbers</div>
+  <table class="w-full text-secondary mt-1 text-caption"><thead><tr class="text-subtle text-left">
+    <th>Site</th><th title="Monthly searches for the brand name (last 3 complete months) in the report country; trend vs a year earlier.">Brand searches/mo ⓘ</th>
+    <th title="AI-assistant + direct visits per month over the last 12 complete months; AI share of all visits.">AI+direct/mo · AI share ⓘ</th>
+    <th title="Brand Radar pages naming the brand: web pages / Reddit threads / YouTube videos.">Web / Reddit / YouTube ⓘ</th></tr></thead><tbody>
+  {% for st in r.sites %}<tr class="border-t border-subtle"><td>{{ st.name }}</td>
+    <td>{{ '{:,}'.format(st.p4.volume or 0) }}{% if st.p4.trend is not none %} <span class="text-subtle">({{ '%+d'|format((st.p4.trend*100)|round|int) }}%)</span>{% endif %}</td>
+    <td>{% if st.p6.monthly_ai_direct is defined %}{{ '{:,}'.format(st.p6.monthly_ai_direct) }} · {{ '%.1f'|format((st.p6.ai_share or 0)*100) }}%{% else %}n/a{% endif %}</td>
+    <td>{% set c = st.p7.counts or {} %}{{ '{:,}'.format(c.web or 0) }} / {{ '{:,}'.format(c.reddit or 0) }} / {{ '{:,}'.format(c.youtube or 0) }}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+
+<section class="rounded-md border border-subtle bg-surface-1 p-3 min-w-0">
+  <div class="font-semibold" title="{{ PT['P5'] }}">P5 · Technical (brand site) ⓘ</div>
+  {% set p5 = brand.p5 or {} %}
+  {% if p5.score is not none %}<div class="text-secondary mt-1">Health {{ num(p5.health) }} · AI Discoverability {{ num(p5.ai) }} → <b>{{ num(p5.score) }}</b> <span class="text-caption text-subtle">(crawl {{ (p5.date or '')[:10] }})</span></div>
+  {% else %}<div class="text-caption text-muted mt-1">{{ p5.note or 'Not available' }}</div>{% endif %}
+  {% if r.notes %}<div class="font-semibold mt-3">Run notes</div>{% for n in r.notes %}<div class="text-caption text-subtle">· {{ n }}</div>{% endfor %}{% endif %}
+</section>
+</div>
+{% elif not cur %}
+<div class="text-secondary text-subtle">Not scored yet.</div>
+{% endif %}
+
+{% if snaps|length > 1 %}
+<div class="text-caption text-subtle mt-3">Runs: {% for x in snaps %}<a class="text-link hover:underline" href="?snap={{ x.id }}">#{{ x.id }} {{ x.status }} {{ fmt(x.started_at) }}</a>{{ ' · ' if not loop.last }}{% endfor %}</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('run').onclick = async () => {
+  if (!confirm('Run the full scoring for this submission now? It uses Ahrefs calls and up to $3 of AI.')) return;
+  const r = await fetch('{{ url_for("ai_search_score.start_score", sid=s.id) }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  const j = await r.json();
+  if (!j.ok) { alert(j.error); return; }
+  location.reload();
+};
+const enrBtn = document.getElementById('enrich');
+if (enrBtn) enrBtn.onclick = async () => {
+  if (!confirm('Fill the report extras for this run? About 35-60 Ahrefs calls and a few cents of AI. Scores do not change.')) return;
+  const r = await fetch('{{ url_for("ai_search_score.index") }}api/snapshot/' + document.getElementById('enr').dataset.snap + '/enrich', {method: 'POST'});
+  const j = await r.json();
+  if (!j.ok) { alert(j.error); return; }
+  location.reload();
+};
+const enr = document.getElementById('enr');
+if (enr && enr.dataset.status === 'running') {
+  const tk = async () => {
+    const j = await (await fetch('{{ url_for("ai_search_score.index") }}api/snapshot/' + enr.dataset.snap + '/enrich_status')).json();
+    if (j.status !== 'running') { location.reload(); return; }
+    const el = document.getElementById('enr-step'); if (el) el.textContent = 'running: ' + j.step;
+    setTimeout(tk, 5000);
+  };
+  setTimeout(tk, 5000);
+}
+const prog = document.getElementById('prog');
+if (prog && prog.dataset.status === 'running') {
+  const tick = async () => {
+    const j = await (await fetch('{{ url_for("ai_search_score.index") }}api/snapshot/' + prog.dataset.snap)).json();
+    if (j.status !== 'running') { location.reload(); return; }
+    document.getElementById('prog-step').textContent = j.step;
+    document.getElementById('prog-meta').textContent = `· Ahrefs calls ${j.calls} (${j.cached} reused) · AI reads ${j.llm_calls} · $${(j.llm_cost||0).toFixed(2)}`;
+    setTimeout(tick, 5000);
+  };
+  setTimeout(tick, 5000);
+}
+</script>
+{% endblock %}

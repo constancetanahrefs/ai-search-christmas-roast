@@ -1,0 +1,9 @@
+flask>=3.0,<4
+sqlalchemy>=2.0,<3
+psycopg2-binary>=2.9
+pydantic>=2.6,<3
+openai>=1.40
+requests>=2.31
+python-dotenv>=1.0
+markupsafe>=2.1
+gunicorn>=22

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}AI Search Score: {{ brand }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='report.css') }}">
+<style>
+.sb{background:#3A57FC;color:#fff;display:flex;align-items:center;gap:12px;padding:10px 20px;font-weight:800}
+.sb span.o{width:10px;height:10px;border-radius:50%;background:#FF8B00;display:inline-block}
+.sb form{margin-left:auto}.sb button{font:600 12px Inter,system-ui,sans-serif;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);border-radius:6px;padding:4px 10px;cursor:pointer}
+.sb button:hover{background:rgba(255,255,255,.15)}
+.wrap{max-width:1152px;margin:0 auto;padding:12px}
+</style>
+{% endblock %}
+{% block body %}
+<div class="sb"><span class="o"></span>AI Search Score
+  <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Sign out</button></form></div>
+<main class="wrap">{{ body|safe }}</main>
+{% endblock %}

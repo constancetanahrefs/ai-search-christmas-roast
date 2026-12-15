@@ -1,0 +1,3 @@
+{% macro btn_cls(kind='') -%}
+{%- if kind == 'p' -%}bg-accent hover:bg-accent-hover text-on-accent{%- else -%}bg-surface-1 hover:bg-surface-2 text-primary border border-control{%- endif -%}
+{%- endmacro %}

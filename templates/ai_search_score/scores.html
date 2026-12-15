@@ -1,0 +1,25 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}Scores{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center gap-2 mb-3">
+  <a href="{{ url_for('ai_search_score.index') }}" class="text-link text-secondary hover:underline">← Queue</a>
+  <h1 class="text-lg font-semibold mr-auto">AI Search Score <span class="text-subtle font-normal">· Scores</span></h1>
+</div>
+<div class="text-caption text-subtle mb-2">Latest scoring run per submission. Open one to see every site, pillar and the evidence. Nothing here is public.</div>
+<div class="overflow-x-auto"><table class="w-full text-secondary min-w-[700px]">
+  <thead><tr class="text-caption text-subtle text-left border-b border-subtle"><th class="py-1 pr-2">Brand</th><th class="px-2">Status</th><th class="px-2">Score</th>
+  {% for k in ['P1','P2','P3','P4','P5','P6','P7'] %}<th class="px-2" title="{{ PL[k] }}">{{ k }}</th>{% endfor %}<th class="px-2">Report</th><th class="px-2">Country</th><th class="px-2">Run</th></tr></thead>
+  <tbody>
+  {% for x in rows %}
+  <tr class="border-b border-subtle">
+    <td class="py-1 pr-2"><a class="text-link hover:underline font-medium" href="{{ url_for('ai_search_score.score_view', sid=x.sid) }}">{{ x.s.brand_name if x.s else x.sid }}</a> <span class="text-caption text-subtle">{{ x.s.domain if x.s }}</span></td>
+    <td class="px-2 text-caption">{{ x.snap.status }}{% if x.snap.status=='running' %} · {{ x.snap.step }}{% endif %}</td>
+    <td class="px-2">{% if x.brand and x.brand.overall is not none %}<b>{{ x.brand.overall|round|int }}</b> <span class="text-caption">{{ x.brand.grade }}</span>{% elif x.brand %}<span class="text-muted" title="{{ x.brand.flags|join(' · ') }}">no score</span>{% endif %}</td>
+    {% for k in ['P1','P2','P3','P4','P5','P6','P7'] %}<td class="px-2">{% if x.brand %}{% set v = x.brand.pillars[k] %}{{ v|round|int if v is not none else '–' }}{% endif %}</td>{% endfor %}
+    <td class="px-2 text-caption">{% if x.has_done %}<a class="text-link hover:underline" href="{{ url_for('ai_search_score.report_overview', sid=x.sid) }}">Report</a>{% endif %}</td>
+    <td class="px-2 text-caption">{{ (x.snap.country or 'WW')|upper }}</td>
+    <td class="px-2 text-caption">{{ fmt(x.snap.started_at) }}</td>
+  </tr>
+  {% else %}<tr><td colspan="13" class="py-3 text-subtle">No submission has been scored yet. Open a submission's cleanup page and press "Score".</td></tr>{% endfor %}
+  </tbody></table></div>
+{% endblock %}

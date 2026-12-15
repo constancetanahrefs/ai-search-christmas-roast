@@ -1,0 +1,7 @@
+flask>=3.0,<4
+flask-wtf>=1.2
+sqlalchemy>=2.0,<3
+psycopg2-binary>=2.9
+pydantic>=2.6,<3
+python-dotenv>=1.0
+gunicorn>=22

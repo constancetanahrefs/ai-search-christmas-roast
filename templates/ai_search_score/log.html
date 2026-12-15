@@ -1,0 +1,43 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}Cleanup log{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center gap-2 mb-2">
+  <a href="{{ url_for('ai_search_score.index') }}" class="text-link text-secondary hover:underline">← Queue</a>
+  <h1 class="text-lg font-semibold">Cleanup log</h1>
+</div>
+<div class="text-caption text-subtle mb-3">Every suggested fix and what the team did with it. Feeds the slide deck on manual cleanup.</div>
+
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+{% for k, lab in vlabels.items() %}
+  <div class="rounded-md border border-subtle bg-surface-1 p-2"><div class="text-caption text-subtle">{{ lab }}</div><div class="text-lg font-semibold">{{ verdicts.get(k, 0) }}</div></div>
+{% endfor %}
+</div>
+
+<div class="rounded-md border border-subtle bg-surface-1 overflow-x-auto mb-3">
+<table class="w-full text-secondary" style="min-width:480px">
+  <thead class="bg-surface-2 text-caption text-subtle text-left"><tr><th class="px-3 py-2">Issue type</th><th class="px-3 py-2">Open</th><th class="px-3 py-2">Applied</th><th class="px-3 py-2">Dismissed</th></tr></thead>
+  <tbody class="divide-y divide-subtle">
+  {% for k, c in by_kind|dictsort %}
+  <tr><td class="px-3 py-2">{{ kinds.get(k, k) }}</td><td class="px-3 py-2">{{ c.get('open', 0) }}</td><td class="px-3 py-2">{{ c.get('applied', 0) }}</td><td class="px-3 py-2">{{ c.get('dismissed', 0) }}</td></tr>
+  {% endfor %}
+  <tr class="font-semibold"><td class="px-3 py-2">Total</td><td class="px-3 py-2" colspan="3">{{ total }} suggestions</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="font-semibold mb-1">Done so far ({{ done|length }})</div>
+<div class="rounded-md border border-subtle bg-surface-1 overflow-x-auto">
+<table class="w-full text-secondary" style="min-width:720px">
+  <thead class="bg-surface-2 text-caption text-subtle text-left"><tr><th class="px-3 py-2">When</th><th class="px-3 py-2">Submission</th><th class="px-3 py-2">Issue</th><th class="px-3 py-2">Outcome</th><th class="px-3 py-2">By</th></tr></thead>
+  <tbody class="divide-y divide-subtle">
+  {% for g, s in done %}
+  <tr><td class="px-3 py-2 whitespace-nowrap text-subtle">{{ fmt(g.resolved_at) }}</td>
+    <td class="px-3 py-2"><a class="text-link hover:underline" href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}">{{ s.brand_name or s.domain }}</a></td>
+    <td class="px-3 py-2">{{ g.title }}</td><td class="px-3 py-2">{{ g.status|capitalize }}</td><td class="px-3 py-2 text-subtle">{{ g.resolved_by }}</td></tr>
+  {% else %}
+  <tr><td colspan="5" class="px-3 py-6 text-center text-subtle">Nothing applied or dismissed yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

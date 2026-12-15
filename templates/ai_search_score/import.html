@@ -1,0 +1,143 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}Import CSV{% endblock %}
+{% block content %}
+{% set B = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium border border-control bg-surface-1 hover:bg-surface-2 text-primary' %}
+{% set BP = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium bg-accent hover:bg-accent-hover text-on-accent' %}
+{% set INP = 'w-full min-w-0 rounded-md border border-control bg-surface-sunken px-2 py-1.5 text-secondary' %}
+<div class="flex flex-wrap items-center gap-2 mb-3">
+  <a href="{{ url_for('ai_search_score.index') }}" class="text-link text-secondary hover:underline">← Queue</a>
+  <h1 class="text-lg font-semibold">Import submissions from CSV</h1>
+</div>
+<div class="text-caption text-subtle mb-3">1 Upload › 2 Mapping › 3 Results › 4 Add to queue. Nothing is sent to Ahrefs by importing. Consent, GEO/AEO and additional-info columns are ignored and never stored.</div>
+
+{% if not imp %}
+<div class="rounded-md border border-subtle bg-surface-1 p-4">
+  <div class="font-semibold mb-2">1 · Upload</div>
+  <div class="border-2 border-dashed border-control rounded-md p-5 text-center">
+    <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" class="text-secondary max-w-full">
+    <div class="text-caption text-muted mt-2">CSV or tab-separated, UTF-8, header row, up to 500 rows.</div>
+  </div>
+  <div id="up-err" class="text-feedback-error text-caption mt-2"></div>
+  <button id="up-btn" class="{{ BP }} mt-3">Upload</button>
+</div>
+{% if recent %}<div class="text-caption text-muted mt-3">Recent uploads: {% for r in recent %}<a class="text-link hover:underline" href="{{ url_for('ai_search_score.import_view', iid=r.id) }}">{{ r.filename }}{{ ' (added)' if r.committed }}</a>{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+{% else %}
+<div class="rounded-md border border-subtle bg-surface-1 p-4 mb-3">
+  <div class="mb-2"><b>{{ imp.filename }}</b> <span class="text-subtle">· {{ nrows }} rows · {{ imp.headers|length }} columns{% if imp.profile_name %} · saved profile found: <b>{{ imp.profile_name }}</b>{% endif %}</span>
+    {% if imp.committed %}<span class="ml-1 rounded-full px-2 py-0.5 text-caption bg-surface-2">already added to the queue</span>{% endif %}</div>
+  <div class="font-semibold mb-1">2 · Confirm the column mapping</div>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2" id="map">
+    {% for key, lab in [('site_url','Site URL (required)'),('competitors','Competitors'),('submitted_at','Submitted at'),('source_id','Source id'),('brand_name','Brand name (optional)')] %}
+    <div class="min-w-0"><label class="block text-caption text-subtle">{{ lab }}</label>
+      <select data-f="{{ key }}" class="{{ INP }}"><option value="">— none (ignore) —</option>
+      {% for h in imp.headers %}<option value="{{ h }}" {{ 'selected' if imp.mapping.get(key) == h }}>{{ h[:70] }}</option>{% endfor %}</select></div>
+    {% endfor %}
+  </div>
+  <div class="text-caption text-muted mt-2">Unmapped columns are ignored: {{ ignored|length }} column(s).</div>
+  <div class="flex flex-wrap items-end gap-2 mt-3">
+    <div class="min-w-0 flex-1 basis-40"><label class="block text-caption text-subtle">Save mapping as profile</label>
+      <input id="profile" value="{{ imp.profile_name or '' }}" placeholder="e.g. Roast form v3" class="{{ INP }}" list="plist">
+      <datalist id="plist">{% for p in profiles %}<option value="{{ p.name }}">{% endfor %}</datalist></div>
+    <button id="parse-btn" class="{{ BP }}">Confirm and parse</button>
+  </div>
+  <div id="p-err" class="text-feedback-error text-caption mt-2"></div>
+</div>
+<div id="results" class="hidden">
+  <div class="font-semibold mb-2">3 · Parse results</div>
+  <div id="summary" class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3"></div>
+  <div id="rfilters" class="flex flex-wrap gap-1.5 mb-2 text-caption"></div>
+  <div class="rounded-md border border-subtle bg-surface-1 overflow-x-auto">
+    <table class="w-full text-caption" style="min-width:900px">
+      <thead class="bg-surface-2 text-subtle text-left"><tr><th class="px-2 py-2"><input type="checkbox" id="all" checked></th><th class="px-2 py-2">Row</th><th class="px-2 py-2">Brand (suggested)</th><th class="px-2 py-2">Site</th><th class="px-2 py-2">Competitors (first 5) · alternatives</th><th class="px-2 py-2">Portal password</th><th class="px-2 py-2">Status</th></tr></thead>
+      <tbody id="rbody" class="divide-y divide-subtle"></tbody></table>
+  </div>
+  <div class="mt-3 flex flex-wrap items-center gap-2">
+    <button id="commit-btn" class="{{ BP }}">4 · Add rows to queue</button>
+    <span id="c-msg" class="text-caption text-subtle"></span>
+  </div>
+  <div class="text-caption text-muted mt-2">Rows enter the queue as <b>New</b> with source "CSV: {{ imp.filename }}, row n". Duplicates (same normalised domain) keep the latest; older ones are unchecked and can be re-ticked. No Ahrefs call is made.</div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+async function jfetch(url, opts) {
+  const r = await fetch(url, opts); const t = await r.text(); let j;
+  try { j = JSON.parse(t); } catch (e) { throw new Error('HTTP ' + r.status + ' (not JSON)'); }
+  if (!r.ok) throw new Error(j.error ? (j.details ? JSON.stringify(j.details) : j.error) : 'HTTP ' + r.status);
+  return j;
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+{% if not imp %}
+document.getElementById('up-btn').onclick = async () => {
+  const f = document.getElementById('file').files[0], err = document.getElementById('up-err'); err.textContent = '';
+  if (!f) { err.textContent = 'Choose a file first'; return; }
+  const fd = new FormData(); fd.append('file', f);
+  try { const j = await jfetch("{{ url_for('ai_search_score.import_upload') }}", {method: 'POST', body: fd}); location.href = j.url; }
+  catch (e) { err.textContent = e.message; }
+};
+{% else %}
+let ROWS = [], FILTER = 'all';
+const chip = (t, cls='') => `<span class="inline-block rounded px-1.5 py-0.5 text-micro border ${cls || 'border-control text-subtle'} mr-0.5">${esc(t)}</span>`;
+function statusOf(r) {
+  const c = [];
+  if (r.duplicate_of_row) c.push(chip('duplicate of row ' + r.duplicate_of_row, 'border-dashed border-control text-subtle'));
+  else {
+    if (r.needs_url_fix) c.push(chip('needs URL fix', 'border-feedback-warning text-feedback-warning'));
+    else if (r.needs_competitors) c.push(chip('needs competitors (' + r.competitors_list.length + ')', 'border-feedback-warning text-feedback-warning'));
+    else c.push(chip('ready', 'border-transparent bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'));
+    if (r.has_path) c.push(chip('has path'));
+    if (r.already_in_queue_id) c.push(chip('already in queue'));
+  }
+  return c.join('');
+}
+function match(r) {
+  if (FILTER === 'all') return true;
+  if (FILTER === 'dup') return !!r.duplicate_of_row;
+  if (r.duplicate_of_row) return false;
+  if (FILTER === 'ready') return !r.needs_url_fix && !r.needs_competitors;
+  if (FILTER === 'nc') return r.needs_competitors && !r.needs_url_fix;
+  if (FILTER === 'fix') return r.needs_url_fix;
+}
+function render() {
+  const body = document.getElementById('rbody');
+  body.innerHTML = ROWS.filter(match).map(r => `<tr class="${r.duplicate_of_row ? 'opacity-60' : ''}">
+    <td class="px-2 py-1.5"><input type="checkbox" class="inc" data-n="${r.row_no}" ${r._inc ? 'checked' : ''}></td>
+    <td class="px-2 py-1.5">${r.row_no}</td><td class="px-2 py-1.5">${esc(r.brand_suggested) || '—'}</td>
+    <td class="px-2 py-1.5">${r.domain ? esc(r.domain) + (r.path_note ? '<span class="text-muted">' + esc(r.path_note) + '</span>' : '') : '<span class="text-muted">' + esc(r.site_url.slice(0, 40)) + '</span>'}</td>
+    <td class="px-2 py-1.5">${r.competitors_list.map(c => esc(c.domain)).join(' · ') || '—'}${r.alternatives.length ? ' <i class="text-muted">+' + r.alternatives.length + ' alternatives</i>' : ''}</td>
+    <td class="px-2 py-1.5"><code>${esc(r.portal_password) || '—'}</code></td><td class="px-2 py-1.5">${statusOf(r)}</td></tr>`).join('');
+  body.querySelectorAll('.inc').forEach(cb => cb.onchange = () => { ROWS.find(r => r.row_no == cb.dataset.n)._inc = cb.checked; count(); });
+  count();
+}
+function count() { const n = ROWS.filter(r => r._inc).length; document.getElementById('commit-btn').textContent = '4 · Add ' + n + ' rows to queue'; }
+document.getElementById('parse-btn').onclick = async () => {
+  const err = document.getElementById('p-err'); err.textContent = '';
+  const mapping = {}; document.querySelectorAll('#map select').forEach(s => mapping[s.dataset.f] = s.value || null);
+  try {
+    const j = await jfetch("{{ url_for('ai_search_score.import_parse', iid=imp.id) }}", {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mapping, profile_name: document.getElementById('profile').value})});
+    ROWS = j.rows.map(r => ({...r, _inc: !r.duplicate_of_row}));
+    const s = j.summary;
+    document.getElementById('summary').innerHTML = [[s.importable, 'imported rows'], [s.duplicates, 'duplicates (older excluded)'], [s.needs_competitors, 'needs competitors'], [s.needs_url_fix, 'needs a URL fix']]
+      .map(([n, l]) => `<div class="rounded-md border border-subtle bg-surface-1 p-2"><div class="text-xl font-bold">${n}</div><div class="text-caption text-subtle">${l}</div></div>`).join('');
+    const f = [['all', 'All'], ['ready', 'Ready'], ['nc', 'Needs competitors'], ['fix', 'Needs URL fix'], ['dup', 'Duplicates']];
+    document.getElementById('rfilters').innerHTML = f.map(([k, l]) => `<button data-k="${k}" class="rounded-full px-3 py-1 border ${k === FILTER ? 'bg-accent text-on-accent border-transparent' : 'bg-surface-1 border-control text-subtle'}">${l}</button>`).join('');
+    document.querySelectorAll('#rfilters button').forEach(b => b.onclick = () => { FILTER = b.dataset.k; document.querySelectorAll('#rfilters button').forEach(x => x.className = 'rounded-full px-3 py-1 border ' + (x.dataset.k === FILTER ? 'bg-accent text-on-accent border-transparent' : 'bg-surface-1 border-control text-subtle')); render(); });
+    document.getElementById('results').classList.remove('hidden');
+    render();
+  } catch (e) { err.textContent = e.message; }
+};
+document.getElementById('all').onchange = e => { ROWS.filter(match).forEach(r => r._inc = e.target.checked); render(); };
+document.getElementById('commit-btn').onclick = async () => {
+  const msg = document.getElementById('c-msg'); msg.textContent = '';
+  const include = ROWS.filter(r => r._inc).map(r => r.row_no);
+  if (!include.length) { msg.textContent = 'Nothing selected'; return; }
+  try {
+    const j = await jfetch("{{ url_for('ai_search_score.import_commit', iid=imp.id) }}", {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({include_rows: include})});
+    location.href = j.url;
+  } catch (e) { msg.textContent = e.message; }
+};
+{% endif %}
+</script>
+{% endblock %}

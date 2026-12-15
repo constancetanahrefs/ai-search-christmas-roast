@@ -1,0 +1,116 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}AI Search Score{% endblock %}
+{% block content %}
+{% set B = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium border border-control bg-surface-1 hover:bg-surface-2 text-primary' %}
+{% set BP = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium bg-accent hover:bg-accent-hover text-on-accent' %}
+<div class="flex flex-wrap items-center gap-2 mb-3">
+  <h1 class="text-lg font-semibold mr-auto">AI Search Score <span class="text-subtle font-normal">· Submission queue</span></h1>
+  <a href="{{ url_for('ai_search_score.scores_list') }}" class="{{ B }}" title="Scoring runs and the brand's score per submission.">Scores</a>
+  <a href="{{ url_for('ai_search_score.cleanup_log') }}" class="{{ B }}" title="Every suggested fix and what was done with it, for the slides.">Cleanup log</a>
+  <a href="{{ url_for('ai_search_score.import_page') }}" class="{{ B }}">Import CSV</a>
+  <button type="button" id="add-btn" class="{{ BP }}">+ Add submission</button>
+</div>
+
+<div class="rounded-md border border-feedback-warning/40 bg-surface-1 px-3 py-2 text-caption text-subtle mb-3">
+  <b class="text-primary">Open task</b> · portal passwords are guessable (website with dashes). Resolve before wide launch: map submitters via Goldcast, then add a per-report code or email check.
+</div>
+
+<form method="get" class="flex flex-wrap items-center gap-2 mb-3" id="filters">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search brand, domain, source…"
+         class="flex-1 min-w-0 basis-40 rounded-md border border-control bg-surface-1 px-3 py-1.5 text-secondary focus:ring-1 focus:ring-accent focus:border-accent outline-none">
+  <select name="flag" class="rounded-md border border-control bg-surface-1 px-2 py-1.5 text-secondary" onchange="this.form.submit()">
+    <option value="">All flags</option>
+    {% for f in ['fewer than 3 competitors','duplicate','ambiguous name','needs URL fix'] %}<option value="{{ f }}" {{ 'selected' if flag == f }}>{{ f }}</option>{% endfor %}
+  </select>
+  <select name="verdict" class="rounded-md border border-control bg-surface-1 px-2 py-1.5 text-secondary" onchange="this.form.submit()"
+     title="Pre-flight verdict from the 11 Dec check of every submission.">
+    <option value="">All verdicts</option>
+    {% for k, lab in vlabels.items() %}<option value="{{ k }}" {{ 'selected' if verdict == k }}>{{ lab }} ({{ vcounts.get(k, 0) }})</option>{% endfor %}
+  </select>
+  <select name="cp" class="rounded-md border border-control bg-surface-1 px-2 py-1.5 text-secondary" onchange="this.form.submit()" title="Custom prompts run on Brand Radar for this submission.">
+    <option value="">All custom prompts</option>
+    {% for k, lab in cp_filter.items() %}<option value="{{ k }}" {{ 'selected' if cpf == k }}>{{ lab }} ({{ ccounts.get(k, 0) }})</option>{% endfor %}
+  </select>
+  <input type="hidden" name="status" value="{{ status }}">
+  <button class="{{ B }}">Search</button>
+</form>
+<div class="flex flex-wrap gap-1.5 mb-3 text-caption">
+  {% set tabs = [('', 'All', total), ('new', 'New', counts.get('new', 0)), ('cleaned', 'Cleaned', counts.get('cleaned', 0)), ('ready', 'Ready', counts.get('ready', 0))] %}
+  {% for k, lab, n in tabs %}
+  <a href="?status={{ k }}&q={{ q|urlencode }}&flag={{ flag|urlencode }}&verdict={{ verdict|urlencode }}&cp={{ cpf|urlencode }}"
+     class="rounded-full px-3 py-1 border {{ 'bg-accent text-on-accent border-transparent' if status == k else 'bg-surface-1 border-control text-subtle hover:bg-surface-2' }}">{{ lab }} ({{ n }})</a>
+  {% endfor %}
+</div>
+
+<div class="rounded-md border border-subtle bg-surface-1 overflow-x-auto">
+<table class="w-full text-secondary" style="min-width:720px">
+  <thead class="bg-surface-2 text-caption text-subtle text-left">
+    <tr><th class="px-3 py-2">Received</th><th class="px-3 py-2">Brand / main domain</th><th class="px-3 py-2">Comp.</th>
+        <th class="px-3 py-2">Portal password</th><th class="px-3 py-2">Status &amp; flags</th><th class="px-3 py-2"></th></tr>
+  </thead>
+  <tbody class="divide-y divide-subtle">
+  {% for r in rows %}{% set s = r.s %}
+  <tr class="hover:bg-surface-2/50">
+    <td class="px-3 py-2 whitespace-nowrap text-subtle">{{ r.when }}</td>
+    <td class="px-3 py-2"><a href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}" class="font-medium text-link hover:underline">{{ s.brand_name or '(no name)' }}</a>
+      <div class="text-caption text-subtle">{{ s.domain or '—' }}{% if s.path_note %}<span class="text-muted">{{ s.path_note }}</span>{% endif %}</div>
+      <div class="text-micro text-muted truncate" style="max-width:260px">{{ s.source }}</div></td>
+    <td class="px-3 py-2 whitespace-nowrap">{{ r.ncomp }}</td>
+    <td class="px-3 py-2 whitespace-nowrap"><code class="text-caption bg-surface-2 rounded px-1.5 py-0.5">{{ password(s.domain) or '—' }}</code></td>
+    <td class="px-3 py-2">
+      <span class="inline-block rounded-full px-2 py-0.5 text-caption border {{ {'new':'border-control text-subtle','cleaned':'border-transparent bg-accent-soft/15 text-accent','ready':'border-transparent bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'}[s.status] }}">{{ labels[s.status] }}</span>
+      {% if r.verdict %}<span class="inline-block rounded-full px-2 py-0.5 text-caption border {{ {'safe':'border-feedback-success text-feedback-success','caveats':'border-feedback-warning text-feedback-warning','weak':'border-feedback-warning text-feedback-warning','fix':'border-feedback-error text-feedback-error'}[r.verdict] }}" title="Pre-flight verdict (11 Dec)">{{ vlabels[r.verdict] }}</span>{% endif %}
+      {% if r.open %}<span class="inline-block rounded px-1.5 py-0.5 text-micro border border-feedback-warning text-feedback-warning" title="Open suggested fixes of high or medium severity. Open the submission to apply or dismiss them.">{{ r.open }} fix{{ 'es' if r.open != 1 }} to review</span>{% endif %}
+      {% if r.cp != 'none' %}<a href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}" class="inline-block rounded-full px-2 py-0.5 text-micro border {{ {'running':'border-feedback-warning text-feedback-warning','creating':'border-feedback-warning text-feedback-warning','chatgpt_done':'border-feedback-warning text-feedback-warning','done':'border-feedback-success text-feedback-success','no_aio':'border-control text-subtle','error':'border-feedback-error text-feedback-error'}[r.cp] }}" title="Brand Radar custom prompts">Prompts: {{ cp_label[r.cp] }}</a>{% endif %}
+      {% for f in r.flags %}<span class="inline-block rounded px-1.5 py-0.5 text-micro border border-dashed border-control text-subtle mt-0.5">{{ f }}</span>{% endfor %}
+    </td>
+    <td class="px-3 py-2 whitespace-nowrap"><a href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}" class="{{ B }}">{{ 'Open' if s.status == 'ready' else 'Clean up' }}</a>{% if r.has_report %} <a href="{{ url_for('ai_search_score.report_overview', sid=s.id) }}" class="{{ B }}">Report</a>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="px-3 py-8 text-center text-subtle">No submissions{% if q or status or flag %} match these filters{% endif %}. Import a CSV or add one manually.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<div class="text-caption text-muted mt-2">{{ rows|length }} shown. Portal password = the website with dots replaced by dashes (read-only).</div>
+
+<div id="add-modal" class="hidden fixed inset-0 bg-scrim/50 z-20 items-start justify-center p-3 overflow-y-auto">
+  <div class="bg-surface-1 rounded-panel border border-subtle w-full max-w-md p-4 mt-6">
+    <div class="font-semibold mb-2">Add submission</div>
+    <label class="block text-caption text-subtle mt-2">Website URL *</label>
+    <input id="a-url" class="w-full rounded-md border border-control bg-surface-sunken px-2 py-1.5" placeholder="https://www.example.com/en/">
+    <label class="block text-caption text-subtle mt-2">Brand name (optional, suggested from the domain)</label>
+    <input id="a-brand" class="w-full rounded-md border border-control bg-surface-sunken px-2 py-1.5">
+    <label class="block text-caption text-subtle mt-2">Competitors (URLs, any separator)</label>
+    <textarea id="a-comp" rows="4" class="w-full rounded-md border border-control bg-surface-sunken px-2 py-1.5"></textarea>
+    <div id="a-err" class="text-feedback-error text-caption mt-2"></div>
+    <div class="flex gap-2 justify-end mt-3">
+      <button type="button" id="a-cancel" class="{{ B }}">Cancel</button>
+      <button type="button" id="a-save" class="{{ BP }}">Add and clean up</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const API = {create: "{{ url_for('ai_search_score.create_submission') }}"};
+async function jfetch(url, opts) {
+  const r = await fetch(url, opts); const t = await r.text(); let j;
+  try { j = JSON.parse(t); } catch (e) { throw new Error('HTTP ' + r.status + ' (not JSON)'); }
+  if (!r.ok) throw new Error(j.error ? (j.details ? JSON.stringify(j.details) : j.error) : 'HTTP ' + r.status);
+  return j;
+}
+const modal = document.getElementById('add-modal');
+document.getElementById('add-btn').onclick = () => { modal.classList.remove('hidden'); modal.classList.add('flex'); document.getElementById('a-url').focus(); };
+document.getElementById('a-cancel').onclick = () => { modal.classList.add('hidden'); modal.classList.remove('flex'); };
+document.getElementById('a-save').onclick = async () => {
+  const err = document.getElementById('a-err'); err.textContent = '';
+  try {
+    const j = await jfetch(API.create, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({site_url: document.getElementById('a-url').value, brand_name: document.getElementById('a-brand').value,
+                            competitors_text: document.getElementById('a-comp').value})});
+    location.href = j.url;
+  } catch (e) { err.textContent = e.message; }
+};
+</script>
+{% endblock %}

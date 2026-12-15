@@ -1,0 +1,463 @@
+{# Internal app layout: Tailwind via CDN + design tokens (CSS variables below). No build step. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <script>
+    (function () {
+      var KEY = "pi-web-theme";
+      function apply() {
+        try {
+          var t = localStorage.getItem(KEY) || "system";
+          var d = t === "dark" || (t === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var cls = d ? "dark" : "light";
+          var root = document.documentElement;
+          if (root.classList.contains(cls)) return;
+          // theme-transitioning freezes transitions during the class swap
+          // (rule further down this file); offsetHeight forces reflow; rAF clears.
+          root.classList.add("theme-transitioning");
+          root.classList.remove("light", "dark");
+          root.classList.add(cls);
+          root.style.colorScheme = cls;
+          void root.offsetHeight;
+          requestAnimationFrame(function () { root.classList.remove("theme-transitioning"); });
+        } catch (_) {}
+      }
+      apply();
+      // Same-origin: react to localStorage changes (prod, where parent shares origin)
+      window.addEventListener("storage", function (e) { if (e.key === KEY) apply(); });
+      // OS dark-mode change when theme === "system"
+      try {
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", apply);
+      } catch (_) {}
+      // Cross-origin: react to postMessage from parent (dev, where ports differ)
+      window.addEventListener("message", function (e) {
+        var d = e && e.data;
+        if (d && d.type === "pi-web:theme" && (d.theme === "light" || d.theme === "dark" || d.theme === "system")) {
+          try { localStorage.setItem(KEY, d.theme); } catch (_) {}
+          apply();
+        }
+      });
+    })();
+    </script>
+    <title>{% block title %}Whiteboard{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            'surface-0': 'rgb(var(--surface-0) / <alpha-value>)',
+            'surface-1': 'rgb(var(--surface-1) / <alpha-value>)',
+            'surface-2': 'rgb(var(--surface-2) / <alpha-value>)',
+            'surface-sunken': 'rgb(var(--surface-sunken) / <alpha-value>)',
+            primary:   'rgb(var(--text-primary) / <alpha-value>)',
+            subtle:    'rgb(var(--text-subtle) / <alpha-value>)',
+            muted:     'rgb(var(--text-muted) / <alpha-value>)',
+            'on-accent': 'rgb(var(--text-on-accent) / <alpha-value>)',
+            /* bg/border/ring read the saturated fill; text-accent reads the
+               lifted-in-dark -soft token via the textColor block below. soft
+               exposes that same token for a tint sitting under text-accent. */
+            accent: {
+              DEFAULT: 'rgb(var(--action-accent) / <alpha-value>)',
+              hover:   'rgb(var(--action-accent-hover) / <alpha-value>)',
+              soft:    'rgb(var(--action-accent-soft) / <alpha-value>)',
+            },
+            'feedback-success': {
+              DEFAULT: 'rgb(var(--feedback-success) / <alpha-value>)',
+              solid:   'rgb(var(--feedback-success-solid) / <alpha-value>)',
+            },
+            'feedback-error': {
+              DEFAULT: 'rgb(var(--feedback-error) / <alpha-value>)',
+              solid:   'rgb(var(--feedback-error-solid) / <alpha-value>)',
+            },
+            'feedback-warning': {
+              DEFAULT: 'rgb(var(--feedback-warning) / <alpha-value>)',
+              solid:   'rgb(var(--feedback-warning-solid) / <alpha-value>)',
+            },
+            'feedback-info': {
+              DEFAULT: 'rgb(var(--feedback-info) / <alpha-value>)',
+              solid:   'rgb(var(--feedback-info-solid) / <alpha-value>)',
+            },
+            'cat-1': 'rgb(var(--cat-1) / <alpha-value>)',
+            'cat-2': 'rgb(var(--cat-2) / <alpha-value>)',
+            'cat-3': 'rgb(var(--cat-3) / <alpha-value>)',
+            'cat-4': 'rgb(var(--cat-4) / <alpha-value>)',
+            'cat-5': 'rgb(var(--cat-5) / <alpha-value>)',
+            'cat-6': 'rgb(var(--cat-6) / <alpha-value>)',
+            'cat-7': 'rgb(var(--cat-7) / <alpha-value>)',
+            'message-user': 'rgb(var(--message-user-bg) / <alpha-value>)',
+            'button-affirmative': 'rgb(var(--button-affirmative-bg) / <alpha-value>)',
+            'questionnaire-card': 'rgb(var(--questionnaire-card-bg) / <alpha-value>)',
+            'questionnaire-option': 'rgb(var(--questionnaire-option-bg) / <alpha-value>)',
+            'questionnaire-checkbox-checked': 'rgb(var(--questionnaire-checkbox-checked-bg) / <alpha-value>)',
+            'questionnaire-border': 'rgb(var(--questionnaire-border) / <alpha-value>)',
+            'questionnaire-control': 'rgb(var(--questionnaire-control-bg) / <alpha-value>)',
+            'file-icon-doc':     'rgb(var(--file-icon-doc) / <alpha-value>)',
+            'file-icon-sheet':   'rgb(var(--file-icon-sheet) / <alpha-value>)',
+            'file-icon-image':   'rgb(var(--file-icon-image) / <alpha-value>)',
+            'file-icon-archive': 'rgb(var(--file-icon-archive) / <alpha-value>)',
+            'file-icon-data':    'rgb(var(--file-icon-data) / <alpha-value>)',
+            'file-icon-default': 'rgb(var(--file-icon-default) / <alpha-value>)',
+            divider: 'rgb(var(--border-subtle) / <alpha-value>)',
+            scrim: 'rgb(var(--overlay-scrim) / <alpha-value>)',
+            control: 'rgb(var(--border-control) / <alpha-value>)',
+            'button-primary': 'rgb(var(--button-primary-bg) / <alpha-value>)',
+            'button-secondary': 'rgb(var(--button-secondary-bg) / <alpha-value>)',
+            'on-inverse': 'rgb(var(--text-on-inverse) / <alpha-value>)',
+          },
+          borderColor: {
+            DEFAULT:  'rgb(var(--border-subtle)   / <alpha-value>)',
+            subtle:   'rgb(var(--border-subtle)   / <alpha-value>)',
+            control:  'rgb(var(--border-control)  / <alpha-value>)',
+            emphasis: 'rgb(var(--border-emphasis) / <alpha-value>)',
+          },
+          /* Ring and divide colors derive from `colors`, where `subtle` is the TEXT token.
+             Without these blocks `ring-subtle`/`divide-subtle` silently paint the wrong value. */
+          ringColor: {
+            subtle:   'rgb(var(--border-subtle)   / <alpha-value>)',
+            control:  'rgb(var(--border-control)  / <alpha-value>)',
+            emphasis: 'rgb(var(--border-emphasis) / <alpha-value>)',
+          },
+          divideColor: {
+            subtle:   'rgb(var(--border-subtle)   / <alpha-value>)',
+            control:  'rgb(var(--border-control)  / <alpha-value>)',
+            emphasis: 'rgb(var(--border-emphasis) / <alpha-value>)',
+          },
+          textColor: {
+            accent: {
+              DEFAULT: 'rgb(var(--action-accent-soft) / <alpha-value>)',
+              hover:   'rgb(var(--action-accent-hover) / <alpha-value>)',
+            },
+            link: 'rgb(var(--text-link) / <alpha-value>)',
+          },
+          fontSize: {
+            heading:   ['40px', { lineHeight: '1.1' }],
+            body:      ['16px', { lineHeight: '24px' }],
+            secondary: ['14px', { lineHeight: '18px' }],
+            caption:   ['12px', { lineHeight: '16px' }],
+            micro:     ['11px', { lineHeight: '16px' }],
+          },
+          borderRadius: {
+            sm: 'var(--radius-sm)',
+            md: 'var(--radius-md)',
+            lg: 'var(--radius)',
+            button: 'var(--radius-button)',
+            panel: 'var(--radius-panel)',
+            xl: 'var(--radius-xl)',
+            pill: 'var(--radius-pill)',
+          },
+        },
+      },
+    }
+    </script>
+    {% raw %}
+    <style>
+  /* Tier 1 — raw primitives. Never consumed directly by components.
+     Color scales are RGB triplets for Tailwind `<alpha-value>` support.
+     Non-color primitives (radii) live here because they are mode-invariant. */
+
+  :root {
+    /* Neutral scale — ink-50 and ink-100 pin the no-pure-white rule */
+    --palette-ink-50:  253 253 253;   /* #FDFDFD — lightest surface allowed */
+    --palette-ink-100: 246 245 242;   /* #F6F5F2 — light canvas; the one deliberately warm step in this scale */
+    --palette-ink-150: 237 237 237;   /* #EDEDED — one step below canvas in light, for recessed */
+    --palette-ink-200: 229 229 229;   /* #E5E5E5 — subtle border in light  */
+    --palette-ink-220: 220 220 220;   /* #DCDCDC — control border in light */
+    --palette-ink-350: 181 181 181;   /* #B5B5B5 — emphasis border in light (hover/focus) */
+    --palette-ink-400: 153 153 153;
+    --palette-ink-480: 123 123 123;   /* #7B7B7B — muted text in dark; AA on surface-0 */
+    --palette-ink-500: 117 117 117;
+    --palette-ink-530: 112 112 112;   /* #707070 — muted text in light; AA on surface-0 */
+    --palette-ink-600:  82  82  82;
+    --palette-ink-750:  48  48  48;   /* #303030 — filled button fill in dark */
+    --palette-ink-720:  58  58  58;   /* #3A3A3A — control border in dark  */
+    --palette-ink-800:  34  34  34;
+    --palette-ink-790:  35  35  35;   /* #232323 — subtle border in dark   */
+    --palette-ink-900:  24  24  24;
+    --palette-ink-950:  14  14  14;
+
+    /* Absolute primitives — aliased by tier 2 where pure black/white is genuinely needed
+       (on-accent text, overlay mix colors). Indirected for consistency with ink. */
+    --palette-black:     0   0   0;
+    --palette-white:   255 255 255;
+
+    /* Brand (olive). The hover steps are the `hover-overlay` formula evaluated
+       against olive-500 (6% black in light, 6% white in dark). */
+    --palette-olive-300: 201 196 122;   /* #C9C47A — accent text in dark */
+    --palette-olive-450: 160 155  75;   /* #A09B4B — accent hover in dark */
+    --palette-olive-500: 154 149  64;   /* #9A9540 — accent base + fill, both modes */
+    --palette-olive-550: 145 140  60;   /* #918C3C — accent hover in light */
+
+    /* Feedback hues — two shades each (400 for dark mode, 600 for light mode) */
+    --palette-green-400:  74 222 128;
+    --palette-green-600:  22 163  74;
+    --palette-red-400:   248 113 113;
+    --palette-red-600:   220  38  38;
+    --palette-amber-400: 251 191  36;
+    --palette-amber-600: 217 119   6;
+    --palette-blue-400:   96 165 250;
+    --palette-blue-600:   37  99 235;
+    --palette-purple-400: 192 132 252;
+    --palette-purple-600: 147  51 234;
+
+    /* Categorical — hue-named here; the semantic tier aliases them to the ordinal
+       cat-1..cat-7. One shade each, since they don't vary by mode. Several sit
+       close to a feedback hue, which is why status may never spend one. */
+    --palette-cat-indigo:  116 145 245;  /* #7491F5 */
+    --palette-cat-green:     0 183  84;  /* #00B754 */
+    --palette-cat-magenta: 228  84 213;  /* #E454D5 */
+    --palette-cat-orange:  229 118   0;  /* #E57600 */
+    --palette-cat-salmon:  225 115 108;  /* #E1736C */
+    --palette-cat-cyan:      0 174 177;  /* #00AEB1 */
+    --palette-cat-slate:   136 154 174;  /* #889AAE */
+
+    /* Radii — mode-invariant. Consumed directly by Tailwind `borderRadius` config;
+       no tier-2 alias because there is no light/dark variation to express.
+       Each tier is its own value: the design draws them for unrelated roles, so
+       deriving one from another would tie separate decisions together. */
+    --radius-sm:      4px;
+    --radius-md:      6px;
+    --radius:         8px;
+    --radius-button: 10px;
+    --radius-panel:  12px;
+    --radius-xl:     20px;
+    --radius-pill:   99px;
+  }
+
+  /* Tier 2 — role + hierarchy naming. `:root` is light mode; `.dark` overrides.
+     Components consume only this tier. */
+
+  :root {
+    /* Surfaces: no value lighter than ink-50 (#FDFDFD); see no-pure-white rule.
+       Three levels: surface-0 (page canvas), surface-1 (raised cards/chips), surface-2 (popovers/modals). */
+    --surface-0: var(--palette-ink-100);   /* page bg */
+    --surface-1: var(--palette-ink-50);    /* cards, inputs, active rows */
+    --surface-2: var(--palette-ink-50);    /* popover/modal fill; same as surface-1, shadow separates */
+    --surface-sunken: var(--palette-ink-150); /* recessed inputs, free-standing tracks; below surface-0 */
+
+    /* Text — all values WCAG AA contrast on --surface-0 */
+    --text-primary:    var(--palette-ink-950);
+    --text-subtle:     var(--palette-ink-600);
+    --text-muted:      var(--palette-ink-530);
+    --text-on-accent:  var(--palette-ink-50);
+
+    /* Borders — three levels: subtle (structural), control (interactive), emphasis (active/focus). */
+    --border-subtle:   var(--palette-ink-200);
+    --border-control:  var(--palette-ink-220);
+    --border-emphasis: var(--palette-ink-350);
+
+    /* Action (brand CTA). Two values, split by CSS property rather than by
+       -solid suffix: --action-accent is the fill and stays saturated in both
+       modes so --text-on-accent keeps its contrast on it, while -soft is the same
+       hue lifted in dark for accent text and the tint under it. The fill keeps
+       the unsuffixed name because a base.html frozen before this change reads it
+       for `bg-accent` / `border-accent` / `text-accent`. */
+    --action-accent:       var(--palette-olive-500);
+    --action-accent-soft:  var(--palette-olive-500);
+    --action-accent-hover: var(--palette-olive-550);
+
+    --text-link: var(--palette-blue-600);
+
+    /* Feedback — base (text + tinted bg) vs solid (filled CTA with white text).
+       Light collapses both to -600; dark splits (-400 base, -600 solid) so
+       white-on-saturated contrast holds on filled CTAs. */
+    --feedback-success:       var(--palette-green-600);
+    --feedback-success-solid: var(--palette-green-600);
+    --feedback-error:         var(--palette-red-600);
+    --feedback-error-solid:   var(--palette-red-600);
+    --feedback-warning:       var(--palette-amber-600);
+    --feedback-warning-solid: var(--palette-amber-600);
+    --feedback-info:          var(--palette-blue-600);
+    --feedback-info-solid:    var(--palette-blue-600);
+
+    /* Categorical — ordinal slots */
+    --cat-1: var(--palette-cat-indigo);
+    --cat-2: var(--palette-cat-green);
+    --cat-3: var(--palette-cat-magenta);
+    --cat-4: var(--palette-cat-orange);
+    --cat-5: var(--palette-cat-salmon);
+    --cat-6: var(--palette-cat-cyan);
+    --cat-7: var(--palette-cat-slate);
+
+    /* Overlay — one color + two alpha values; swaps direction between modes */
+    --overlay-color:          var(--palette-black);
+    --overlay-hover-alpha:    0.06;
+    --overlay-selected-alpha: 0.06;
+
+    /* Modal scrim — black in both modes (darkens canvas when modal is open) */
+    --overlay-scrim: var(--palette-black);
+  }
+
+  /* Freeze transitions while the theme class is swapping; set by the theme
+     scripts right before the class flip and cleared on the next frame. */
+  html.theme-transitioning, html.theme-transitioning * {
+    transition: none !important;
+  }
+
+  /* Dark mode — declare ONLY values that differ from :root. Mode-invariant
+     tokens (text-on-accent, action-accent, feedback-*-solid, cat-*,
+     overlay-scrim) inherit from :root. */
+  .dark {
+    --surface-0: var(--palette-ink-950);
+    --surface-1: var(--palette-ink-800);
+    --surface-2: var(--palette-ink-750);   /* popover/modal fill; one step brighter than surface-1 */
+    --surface-sunken: var(--palette-ink-900); /* between surface-0 and surface-1 */
+
+    --text-primary: var(--palette-ink-200);
+    --text-subtle:  var(--palette-ink-400);
+    --text-muted:   var(--palette-ink-480);
+
+    --border-subtle:   var(--palette-ink-790);
+    --border-control:  var(--palette-ink-720);
+    --border-emphasis: var(--palette-ink-600);
+
+    --action-accent-soft:  var(--palette-olive-300);
+    --action-accent-hover: var(--palette-olive-450);
+
+    --text-link: var(--palette-blue-400);
+
+    --feedback-success: var(--palette-green-400);
+    --feedback-error:   var(--palette-red-400);
+    --feedback-warning: var(--palette-amber-400);
+    --feedback-info:    var(--palette-blue-400);
+
+    --overlay-color:          var(--palette-white);
+    --overlay-hover-alpha:    0.06;
+    --overlay-selected-alpha: 0.06;
+  }
+
+
+  /* Tier 3 — values tier 2 cannot express (recessed-below-surface, direction-per-mode). */
+
+  :root {
+    /* User chat bubble: always visually recessed below the chat canvas. */
+    --message-user-bg: var(--palette-ink-150);
+
+    /* Affirmative button inside a surface-1 card (Allow/Add/Download/Yes).
+       Direction per mode: carved in light (ink-50 surface-1 can't go lighter),
+       raised in dark (headroom above ink-800 surface-1). */
+    --button-affirmative-bg: var(--palette-ink-150);
+
+    /* Primary (high-contrast) action — Figma button color "primary"
+       (action/button-primary-bg + text/on-inverse). Flips with the mode:
+       dark-gray fill + near-white text in light, light-gray fill + near-black
+       text in dark. */
+    --button-primary-bg: var(--palette-ink-750);
+    --text-on-inverse: var(--palette-ink-50);
+
+    /* Secondary (filled-neutral) action — Figma action/button-secondary-bg.
+       ink-220 in light, ink-750 in dark. */
+    --button-secondary-bg: var(--palette-ink-220);
+
+    /* Questionnaire (pending dialog): component-specific surfaces tuned to match
+       Figma while keeping light mode coherent. Dark values are overridden below. */
+    --questionnaire-card-bg: var(--surface-1);
+    --questionnaire-option-bg: var(--palette-ink-150);
+    --questionnaire-checkbox-checked-bg: var(--button-affirmative-bg);
+    --questionnaire-border: var(--border-subtle);
+    --questionnaire-control-bg: var(--button-affirmative-bg);
+
+    /* File-type icon hues (Downloads). Iconography conventions (PDF=red, ...),
+       not cat-*: fixed-by-convention, not reassignable ordinal slots. */
+    --file-icon-doc:     var(--palette-red-600);
+    --file-icon-sheet:   var(--palette-green-600);
+    --file-icon-image:   var(--palette-blue-600);
+    --file-icon-archive: var(--palette-purple-600);
+    --file-icon-data:    var(--palette-amber-600);
+    --file-icon-default: var(--palette-ink-400);
+
+    /* Apps grid cover fallback (coverless app cards). A gradient — tier-2 can't
+       express it — so palette refs stay out of component code. --surface-2 themes
+       the tail per mode; the hues are fixed decoration, not a cat-* assignment. */
+    --store-cover-fallback:
+      linear-gradient(135deg,
+        rgb(var(--palette-cat-cyan) / 0.45),
+        rgb(var(--palette-blue-400) / 0.25) 60%,
+        rgb(var(--surface-2)));
+  }
+
+  .dark {
+    --message-user-bg:   var(--palette-ink-900);
+    --button-affirmative-bg: var(--palette-ink-750);
+    --button-primary-bg: var(--palette-ink-200);
+    --text-on-inverse: var(--palette-ink-950);
+    --button-secondary-bg: var(--palette-ink-750);
+    --questionnaire-card-bg: 22 22 22;              /* #161616 */
+    --questionnaire-option-bg: var(--palette-ink-750); /* #303030 */
+    --questionnaire-checkbox-checked-bg: var(--palette-ink-750);
+    --questionnaire-border: var(--palette-ink-720);
+    --questionnaire-control-bg: var(--palette-ink-720);
+    --file-icon-doc:     var(--palette-red-400);
+    --file-icon-sheet:   var(--palette-green-400);
+    --file-icon-image:   var(--palette-blue-400);
+    --file-icon-archive: var(--palette-purple-400);
+    --file-icon-data:    var(--palette-amber-400);
+    --file-icon-default: var(--palette-ink-500);
+  }
+
+
+  /* Overlay utilities, consumed as class names by the whiteboard Jinja
+     templates. A Console app has no route to the SPA's components.css, so
+     the rule is pinned here instead of shared with it. */
+  /* Gate on fine pointers: an un-gated :hover makes iOS Safari spend the first
+     tap applying hover and withhold the click (tap = focus, 2nd tap = activate). */
+  @media (hover: hover) and (pointer: fine) {
+    .hover-overlay:hover {
+      background-image:
+        linear-gradient(rgb(var(--overlay-color) / var(--overlay-hover-alpha)),
+                        rgb(var(--overlay-color) / var(--overlay-hover-alpha)));
+    }
+  }
+  .selected-overlay {
+    background-image:
+      linear-gradient(rgb(var(--overlay-color) / var(--overlay-selected-alpha)),
+                      rgb(var(--overlay-color) / var(--overlay-selected-alpha)));
+  }
+  /* Keyboard-driven equivalent of hover-overlay — same paint, no :hover gate.
+     Use on a row that's keyboard-focused inside a list (combobox / picker) so
+     it visually matches what hovering would do. */
+  .kbd-focus-overlay {
+    background-image:
+      linear-gradient(rgb(var(--overlay-color) / var(--overlay-hover-alpha)),
+                      rgb(var(--overlay-color) / var(--overlay-hover-alpha)));
+  }
+
+      body {
+        background-color: rgb(var(--surface-0));
+        color: rgb(var(--text-primary));
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      }
+    </style>
+    {% endraw %}
+    {% block head %}{% endblock %}
+</head>
+<body class="min-h-screen bg-surface-0 text-primary">
+    <main class="p-3 max-w-6xl mx-auto">
+        {% block content %}{% endblock %}
+    </main>
+    {% block scripts %}{% endblock %}
+    <script>
+    (function () {
+      if (window.parent === window) return;
+      var TYPE = "console:url_changed";
+      function report() {
+        window.parent.postMessage({ type: TYPE, url: location.pathname + location.search + location.hash }, "*");
+      }
+      report();
+      ["pushState", "replaceState"].forEach(function (m) {
+        var orig = history[m];
+        history[m] = function () {
+          orig.apply(this, arguments);
+          report();
+        };
+      });
+      window.addEventListener("popstate", report);
+      window.addEventListener("hashchange", report);
+    })();
+    </script>
+</body>
+</html>

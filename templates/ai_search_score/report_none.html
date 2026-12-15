@@ -1,0 +1,8 @@
+{% extends "ai_search_score/base.html" %}
+{% block title %}Report — {{ s.brand_name }}{% endblock %}
+{% block content %}
+<a href="{{ url_for('ai_search_score.scores_list') }}" class="text-link text-secondary hover:underline">← Scores</a>
+<h1 class="text-lg font-semibold mt-2">Report — {{ s.brand_name }}</h1>
+<div class="text-secondary text-subtle mt-2">No finished scoring snapshot for this submission yet (or the requested snapshot is not a finished one).
+<a class="text-link hover:underline" href="{{ url_for('ai_search_score.score_view', sid=s.id) }}">Open scoring</a>.</div>
+{% endblock %}
