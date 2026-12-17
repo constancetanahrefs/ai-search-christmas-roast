@@ -67,9 +67,10 @@
   <div class="font-semibold" title="{{ PT['P2'] }}">P2 · How AI positions each site ⓘ</div>
   <table class="w-full text-secondary mt-1"><thead><tr class="text-caption text-subtle text-left"><th>Site</th>
     <th title="Named best or first choice, in a recommended shortlist with positive framing, or described as popular, widely used, well established or trusted by many users.">Recommended ⓘ</th>
-    <th title="Named neutrally among options, in passing, as an example or a comparison target.">Mentioned ⓘ</th>
-    <th title="Warned against, called worse, or named as a poor fit.">Discouraged ⓘ</th></tr></thead><tbody>
-  {% for st in r.sites %}<tr class="border-t border-subtle"><td>{{ st.name }}</td><td>{{ st.p2.recommended }}{% if st.p2.pct_recommended is not none %} <span class="text-caption text-subtle">({{ (st.p2.pct_recommended*100)|round|int }}%)</span>{% endif %}</td><td>{{ st.p2.mentioned }}</td><td>{{ st.p2.discouraged }}</td></tr>{% endfor %}
+    <th title="Would be Recommended, but the answer also names a negative point about the brand or its products (pricing and plan limits count).">Mixed ⓘ</th>
+    <th title="Named neutrally among options, in passing, as an example or a comparison target, with no negative point.">Mentioned ⓘ</th>
+    <th title="Mentioned or listed with a negative point about the brand or its products, or warned against, called worse or named as a poor fit.">Negative ⓘ</th></tr></thead><tbody>
+  {% for st in r.sites %}<tr class="border-t border-subtle"><td>{{ st.name }}</td><td>{{ st.p2.recommended }}{% if st.p2.pct_recommended is not none %} <span class="text-caption text-subtle">({{ (st.p2.pct_recommended*100)|round|int }}%)</span>{% endif %}</td><td>{{ st.p2.mixed or 0 }}</td><td>{{ st.p2.mentioned }}</td><td>{{ st.p2.negative if st.p2.negative is defined else (st.p2.discouraged or 0) }}</td></tr>{% endfor %}
   </tbody></table>
   {% if brand.p2.quotes %}<div class="text-caption text-subtle mt-2">What AI says about {{ brand.name }}:</div>
   {% for q in brand.p2.quotes %}<div class="text-caption mt-1"><span class="rounded px-1 border border-control">{{ q.label }}</span> <span class="text-subtle">{{ plat[q.platform] }} · “{{ q.question[:80] }}”</span><br>“{{ q.quote }}”</div>{% endfor %}{% endif %}

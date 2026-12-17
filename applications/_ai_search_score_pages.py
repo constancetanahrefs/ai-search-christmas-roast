@@ -5,13 +5,14 @@ import collections
 import re
 
 from applications import _ai_search_score_scoring as sc
-from applications._ai_search_score_render import (GRADE_CLS, PBADGE, TIPS, cnt, diverging, gauge, grade_pill, grid, hbars,
+from applications._ai_search_score_render import (GRADE_CLS, PBADGE, TIPS, cnt, gauge, grade_pill, grid, hbars,
                                                   kpi, kv, lines, mod, nir, pbd, stack, table, tabs, tag, tips_box)
 from applications import _ai_search_score_extras_ui as xu  # noqa: E402
 from applications._ai_search_score_tooltips import tip  # noqa: E402
 from applications._ai_search_score_report import (BLUE, MEN, NEG, PILLARS, PLAT, POS, SUB_POOL, LOWVIS, Q_SHORT, Ctx,
                                                   agreement_pct, cited_pages, p3_readings, lowdata_answers, dedupe_answers, compact, e, fact_sheet, leader, num, p1_shares,
-                                                  p2_by_platform, pct, quote_clusters, tips)
+                                                  p2_by_platform, p2_counts, p2_drawbacks, pct, quote_clusters, tips)
+from applications._ai_search_score_render import rawbars  # noqa: E402
 
 
 # ================================================================== shared pieces
@@ -141,12 +142,12 @@ def drift_module(c: Ctx, full=True):
 
 
 def quote_section(c: Ctx, short=True):
-    """Quotes clustered by meaning, ranked by count, grouped Recommended / Mentioned / Discouraged; brand tabs + platform chips."""
+    """Quotes clustered by meaning, ranked by count, grouped Recommended / Mixed / Mentioned / Negative; brand tabs + platform chips."""
     import json
     qc = quote_clusters(c)
     data = {}
     for s in c.sites:
-        data[s["idx"]] = {lab: qc[s["idx"]][lab] for lab in ("recommended", "mentioned", "discouraged")}
+        data[s["idx"]] = {lab: qc[s["idx"]][lab] for lab in ("recommended", "mixed", "mentioned", "negative")}
     tabs_h = '<div class="r-tabs" id="qtabs">' + "".join(
         f'<button type="button" class="{"a" if s["idx"] == 0 else ""}" data-site="{s["idx"]}" style="border-top-color:{s["color"]}">{c.site_html(s)}</button>'
         for s in (c.sites[:2] if short else c.sites)) + "</div>"
@@ -162,6 +163,43 @@ def quote_section(c: Ctx, short=True):
     return (f'<section class="r-mod" id="quotes"><div class="r-mh"><span class="r-mt">{"What AI says about you · top quotes" if short else "Quotes: what AI says about each brand"}{tip("P2.quotes")}</span>'
             f'<span class="r-rt" id="qbadge">{pbd("All")}{tag("Brand Radar: AI responses")}{more}</span></div>'
             f'<div class="r-src">{SUB_POOL}</div><div class="r-mb">{body}</div></section>')
+
+
+def p2_chart(c: Ctx, group):
+    """P2 raw-count chart + summary, tabs All / ChatGPT / AI Overviews (counts only, no percentages)."""
+    items = []
+    for key, lab, col in (("all", "All", None), ("chatgpt", "ChatGPT", "#10a37f"), ("aio", "AI Overviews", "#4285f4")):
+        pl = None if key == "all" else key
+        pc = {s["idx"]: p2_counts(c, s["idx"], pl) for s in c.sites}
+        rows = [(c.site_html(s), pc[s["idx"]]["recommended"], pc[s["idx"]]["mixed"], pc[s["idx"]]["mentioned"], pc[s["idx"]]["negative"]) for s in c.sites]
+        me = pc[0]
+        best = max(c.sites, key=lambda s: pc[s["idx"]]["recommended"])
+        lead = f'{e(best["name"])} {pc[best["idx"]]["recommended"]:,}' if pc[best["idx"]]["recommended"] else "—"
+        body = (f'<div class="r-ch">{rawbars(c, rows)}</div>' +
+                kv([("Recommended", f'{me["recommended"]:,}'), ("Mixed", f'{me["mixed"]:,}'), ("Mentioned only", f'{me["mentioned"]:,}'),
+                    ("Negative", f'{me["negative"]:,}'), ("Leader (most recommended answers)", lead)]))
+        items.append((f'{lab} <span class="r-m">({me["n"]:,})</span>', body, col))
+    return tabs(group, items)
+
+
+def drawbacks_module(c: Ctx, short=False):
+    """Negative points named in Mixed / Negative answers: example quotes that open the full answer. Counts live in the P2 chart (17 Dec fold-in)."""
+    d = p2_drawbacks(c)
+    ex = ""
+    for s in (c.sites[:1] if short else c.sites):
+        L = d[s["idx"]]["examples"]
+        if not L:
+            continue
+        ex += (f'<div class="r-m" style="margin-top:8px"><b>{c.site_html(s)}</b> · negative points named in answers ({d[s["idx"]]["all"]:,}; click to open the full answer)</div><ul class="r-ql">' +
+               "".join(f'<li><a class="r-cnt" href="#" data-kind="ids" data-ids="{x["id"]}" data-title="{e(s["name"])}: answer naming a negative point" data-n="1">'
+                       f'“{e(x["text"][:220])}”</a> <span class="r-m">{PLAT[x["platform"]]}</span></li>' for x in L) + "</ul>")
+    if not ex:
+        ex = '<div class="r-m">No answer names a negative point.</div>'
+    note = ('<div class="r-m">Every answer that names any negative point about the brand or its products (pricing and plan limits included) is Mixed (if it still recommends the brand) or Negative. '
+            'Same answer set as the Recommended score: pool answers only, custom-prompt answers excluded.</div>')
+    if short:
+        return '<div class="r-m" style="margin-top:10px"><b>Negative points AI names</b></div>' + ex
+    return mod("Negative points AI names", "Brand Radar: AI responses", ex + note, "All", SUB_POOL, tkey="P2.quotes")
 
 
 # ================================================================== overview
@@ -196,16 +234,12 @@ def overview(c: Ctx, raw_html: str):
     # P2
     p2 = b.get("p2") or {}
     if b["pillars"]["P2"] is not None and p2.get("n"):
-        rows = [(c.site_html(s), (s.get("p2") or {}).get("recommended", 0), (s.get("p2") or {}).get("mentioned", 0),
-                 (s.get("p2") or {}).get("discouraged", 0)) for s in c.sites]
-        n = p2["n"]
-        lv, ls = leader(c, lambda s: (s.get("p2") or {}).get("pct_recommended"))
-        body = (f'<div class="r-ch">{diverging(c, rows)}</div>' +
-                kv([("Recommended", pct(p2["recommended"] / n)), ("Mentioned only", pct(p2["mentioned"] / n)),
-                    ("Discouraged", pct(p2["discouraged"] / n)), ("Leader", f'{e(ls["name"])} {pct(lv)}' if ls else "—")]))
+        body = '<div style="flex:1;min-width:0;width:100%;grid-column:2/-1">' + p2_chart(c, "p2ov") + "</div>"
+        p2extra = '<div style="padding:0 14px 12px">' + drawbacks_module(c, short=True) + "</div>"
     else:
         body = na_block("Not enough answers about this brand to show how AI positions it.")
-    out += pil_block(c, "P2", body, subtitle=SUB_POOL)
+        p2extra = ""
+    out += pil_block(c, "P2", body, extra=p2extra, subtitle=SUB_POOL)
 
     # P3
     p3rows = [(s, agreement_pct(s)) for s in c.sites]
@@ -232,7 +266,7 @@ def overview(c: Ctx, raw_html: str):
     else:
         chart = f'<div class="r-ch">{hbars(c, [(s, (s.get("p4") or {}).get("volume")) for s in c.sites], lambda v: compact(v))}</div>'
         c.gap("P4", "12-month trend line (overview)", "Search-demand timeline response not stored; bars of current volume shown instead")
-    out += pil_block(c, "P4", chart + kv([("Searches/mo", num(p4.get("volume"))), ("12-mo trend", pct(p4.get("trend"), 0, True)),
+    out += pil_block(c, "P4", chart + kv([("Searches/mo (current)", num(p4.get("volume"))), ("12-mo trend", pct(p4.get("trend"), 0, True)),
                                             ("Leader", f'{e(ls["name"])} {compact(lv)}' if ls else "—"), ("Country", e(c.country_label))]))
 
     # P5
@@ -257,8 +291,7 @@ def overview(c: Ctx, raw_html: str):
     p7 = b.get("p7") or {}
     cn = p7.get("raw_counts") or {}
     ac = p7.get("counts") if p7.get("sample_precision") else cn
-    out += pil_block(c, "P7", f'<div class="r-ch">{hbars(c, [(s, ((s.get("p7") or {}).get("counts") if (s.get("p7") or {}).get("sample_precision") else (s.get("p7") or {}).get("raw_counts") or {}).get("web")) for s in c.sites], lambda v: compact(v))}<div class="r-m">Web pages really about each brand (sample-adjusted)</div></div>' +
-                     kv([("Web pages", compact(ac.get("web"))), ("Reddit threads", compact(ac.get("reddit"))), ("YouTube videos", compact(ac.get("youtube"))),
+    out += pil_block(c, "P7", f'<div class="r-ch">{p7bars(c)}</div>' +                     kv([("Web pages", compact(ac.get("web"))), ("Reddit threads", compact(ac.get("reddit"))), ("YouTube videos", compact(ac.get("youtube"))),
                          ("Counted in score", ", ".join(p7.get("sources_used") or []) or "—")]))
 
     out += "<h2>What AI says about you</h2>" + (quote_section(c, short=True) if (b.get("p2") or {}).get("n") else
@@ -332,25 +365,26 @@ def foot(c: Ctx):
 
 
 # ================================================================== raw data
-def raw_section(c: Ctx, url_csv, url_all):
+def raw_section(c: Ctx, url_csv, url_all, url_data="", inline=False):
     import json
-    from applications._ai_search_score_report import raw_tables
-    T = raw_tables(c)
-    LIM = 150
-    data = {k: {"h": h, "r": rows[:LIM], "n": len(rows)} for k, (h, rows) in T.items()}
+    from applications._ai_search_score_report import raw_counts
+    N = raw_counts(c)
     dp = [("Share of voice", "Share of voice"), ("Recommended", "Recommendation labels"), ("Consistency", "Fact sheets"),
           ("Search demand", "Search demand"), ("Technical", "Site Audit"), ("AI traffic", "AI traffic"), ("Web mentions", "Web mentions")]
-    h = '<div class="r-dp">' + "".join(f'<div><b>{len(T[t][1]):,}</b><span>{e(n)}<br>datapoints</span></div>' for n, t in dp) + "</div>"
+    h = '<div class="r-dp">' + "".join(f'<div><b>{N.get(t, 0):,}</b><span>{e(n)}<br>datapoints</span></div>' for n, t in dp) + "</div>"
     badges = {"Share of voice": "All", "AI responses": "All", "Recommendation labels": "All", "Fact sheets": "All"}
-    names = list(T)
-    h += ('<div class="r-xl" id="xl"><div class="r-tabs">' + "".join(
+    names = list(N)
+    h += ('<div class="r-xl" id="xl" data-src="' + e(url_data) + '"><div class="r-tabs">' + "".join(
         f'<button type="button" class="{"a" if i == 0 else ""}" data-t="{e(n)}">{e(n)}</button>' for i, n in enumerate(names)) + "</div>"
         '<div class="r-tool"><input type="text" placeholder="Search this tab…" id="xlq"><span id="xlb"></span><span class="sp"></span>'
-        f'<a class="r-btn" id="xlcsv" href="{url_csv}">Export tab (CSV)</a></div><div class="r-tw" id="xltb"></div>'
+        f'<a class="r-btn" id="xlcsv" href="{url_csv}">Export tab (CSV)</a></div><div class="r-tw" id="xltb"><div class="r-m" style="padding:8px">Loading…</div></div>'
         '<div class="r-m" id="xlnote" style="padding:6px 8px"></div></div>'
         f'<div class="mt"><a class="r-btn p" href="{url_all}">Export all raw data (CSV, one file per tab, zipped)</a></div>'
-        f'<script type="application/json" id="xldata">{json.dumps(data, default=str)}</script>'
         f'<script type="application/json" id="xlbadges">{json.dumps(badges)}</script>')
+    if inline:   # portal publisher (static copy) needs the data in the page
+        from applications._ai_search_score_report import raw_tables
+        data = {k: {"h": hh, "r": rows[:150], "n": len(rows)} for k, (hh, rows) in raw_tables(c).items()}
+        h += f'<script type="application/json" id="xldata">{json.dumps(data, default=str)}</script>'
     return h
 
 
@@ -548,19 +582,21 @@ def rec_page(c: Ctx):
     p2 = b.get("p2") or {}
     if not p2.get("n"):
         out += mod("Positioning per site", "Brand Radar: AI responses", na_block("Not enough AI answers describe this brand to show how it is positioned."), "All", SUB_POOL)
-    rows = [(c.site_html(s), (s.get("p2") or {}).get("recommended", 0), (s.get("p2") or {}).get("mentioned", 0), (s.get("p2") or {}).get("discouraged", 0)) for s in c.sites]
     bp = p2_by_platform(c)
-    prow = [(PLAT[p], v["recommended"], v["mentioned"], v["discouraged"]) for p, v in bp.items()]
-    cnts = table(["Brand", "Recommended", "Mentioned", "Discouraged", "Answers"],
+    prow = [(PLAT[p], v["recommended"], v["mixed"], v["mentioned"], v["negative"]) for p, v in bp.items()]
+    cnts = table(["Brand", "Recommended", "Mixed", "Mentioned", "Negative", "Answers"],
                  [[c.site_html(s), cnt((s["p2"] or {}).get("recommended", 0), f'{s["name"]}: recommended answers', "label", site=s["idx"], label="recommended"),
+                   cnt((s["p2"] or {}).get("mixed", 0), f'{s["name"]}: mixed answers', "label", site=s["idx"], label="mixed"),
                    cnt((s["p2"] or {}).get("mentioned", 0), f'{s["name"]}: mentioned answers', "label", site=s["idx"], label="mentioned"),
-                   cnt((s["p2"] or {}).get("discouraged", 0), f'{s["name"]}: discouraged answers', "label", site=s["idx"], label="discouraged"),
+                   cnt((s["p2"] or {}).get("negative", 0), f'{s["name"]}: negative answers', "label", site=s["idx"], label="negative"),
                    (s["p2"] or {}).get("n", 0)] for s in c.sites], me=0)
     tt = ('<div class="r-m">What counts: <b>Recommended</b> = named best or first choice, in a recommended shortlist with positive framing, or described as popular, widely used, well established or trusted. '
-          '<b>Mentioned</b> = named neutrally among options, in passing or as an example. <b>Discouraged</b> = warned against, called worse or a poor fit.</div>')
-    out += grid("g2", [mod("Positioning per site", "Brand Radar: AI responses", diverging(c, rows) + tt, "All", SUB_POOL),
-                       mod(f"Positioning by platform — {e(b['name'])}", "Brand Radar: AI responses", diverging(c, prow) if p2.get("n") else na_block(), "All", SUB_POOL)])
+          '<b>Mixed</b> = would be Recommended, but the answer also names a negative point about the brand or its products (pricing and plan limits count). '
+          '<b>Mentioned</b> = named neutrally among options, in passing or as an example, with no negative point. <b>Negative</b> = named in passing or among options but with a negative point, or warned against, called worse or a poor fit.</div>')
+    out += grid("g2", [mod("Positioning per site", "Brand Radar: AI responses", p2_chart(c, "p2rec") + tt, "All", SUB_POOL),
+                       mod(f"Positioning by platform — {e(b['name'])}", "Brand Radar: AI responses", rawbars(c, prow) if p2.get("n") else na_block(), "All", SUB_POOL)])
     out += grid("", [mod("Answer counts behind the bars", "Brand Radar: AI responses", cnts + '<div class="r-m mt">Click a count to open the answers behind it.</div>', "All", SUB_POOL)])
+    out += grid("", [drawbacks_module(c)])
     out += quote_section(c, short=False) if p2.get("n") else mod("Quotes: what AI says about each brand", "Brand Radar: AI responses",
                                                                 nir(c, "P2", "Quotes", "No stored answers describe this brand.", "Not enough AI answers to quote."), "All", SUB_POOL)
     # sentiment, rec share
@@ -568,9 +604,9 @@ def rec_page(c: Ctx):
     sent = xu.sentiment_block(c) or nir(c, "P2", "Sentiment share (Ahrefs positive / neutral / negative / mixed)", "Brand Radar brand_sentiment_by_brand was not fetched; sentiment labels are not in the snapshot.")
     share = kpi([(pct(p2.get("pct_recommended")), "you"), (pct(lv), f'leader{(" · " + e(ls["name"])) if ls else ""}'),
                  ("—" if lv is None or p2.get("pct_recommended") is None else f'{(p2["pct_recommended"] - lv) * 100:+.0f}', "gap (pts)")]) if p2.get("n") else na_block()
-    wts = '<div class="r-m">Recommended 100 · Mentioned 30 · Discouraged 0 points. Averaged over answers where the brand is the subject, damped below 15 answers, then compared with the leader.</div>'
+    wts = '<div class="r-m">Recommended 100 · Mixed 50 · Mentioned 30 · Negative 0 points. Averaged over answers where the brand is the subject, damped below 15 answers, then compared with the leader.</div>'
     out += grid("g3", [mod("Sentiment share", "Brand Radar: Sentiment", sent, "All"), mod("Recommended-answer share", "Brand Radar: AI responses", share, "All", SUB_POOL),
-                       mod("Score weights (3 labels)", "", wts, "All")])
+                       mod("Score weights (4 labels)", "", wts, "All")])
     rf = xu.recfor_block(c) or nir(c, "P2", "Recommended for what — top 3 per brand", "The LLM 'recommended for' extraction was not run in the scoring pipeline.")
     out += grid("", [mod("Recommended for what — top 3 per brand, side by side", "Brand Radar: AI responses", rf, "All", SUB_POOL)])
     cp = cited_pages(c)
@@ -700,11 +736,11 @@ def bs_page(c: Ctx):
         trend = nir(c, "P4", "12-month trend, you vs competitors", "The stored search-demand timeline response is not available for this snapshot.")
     p4 = b.get("p4") or {}
     tot = sum(((s.get("p4") or {}).get("volume") or 0) for s in c.sites)
-    key = kpi([(num(p4.get("volume")), "searches / mo"), (pct(p4.get("trend"), 0, True), "vs a year ago"),
+    key = kpi([(num(p4.get("volume")), "searches / mo (current)"), (pct(p4.get("trend"), 0, True), "vs a year ago"),
                (pct((p4.get("volume") or 0) / tot) if tot else "—", "of branded demand compared")])
-    gr = table(["Brand", "Volume / mo", "Trend vs a year ago", "Share of branded demand"],
+    gr = table(["Brand", "Current monthly search volume", "Trend vs a year ago (timeline)", "Share of branded demand"],
                [[c.site_html(s), num((s.get("p4") or {}).get("volume")), pct((s.get("p4") or {}).get("trend"), 0, True),
-                 pct(((s.get("p4") or {}).get("volume") or 0) / tot) if tot else "—"] for s in c.sites], me=0) + '<div class="r-m mt">Share is of the sites compared. Trend = last 3 complete months vs the same months a year earlier (capped at ±50%).</div>'
+                 pct(((s.get("p4") or {}).get("volume") or 0) / tot) if tot else "—"] for s in c.sites], me=0) + '<div class="r-m mt">Volume = current monthly search volume of the brand-name keywords (same as the keyword export). Share is of the sites compared. Trend (from the monthly timeline) = last 3 complete months vs the same months a year earlier (capped at ±50%).</div>'
     kw = xu.keywords_block(c) or nir(c, "P4", "Top 5 branded keywords", "Brand Radar search_demand_results (keyword list) was not fetched in the scoring run.")
     out += grid("g21", [mod("12-month trend, you vs competitors (indexed)", "Brand Radar: Search demand", trend, "n/a"),
                         mod("Key numbers", "Brand Radar: Search demand", key, "n/a")])
@@ -724,6 +760,8 @@ def tech_page(c: Ctx):
         return out + tips_box(c, "P5")
     prev = h.get("previous_crawl")
     chg = "no previous crawl to compare" if not prev else "vs previous crawl"
+    if p5.get("partial"):
+        out += f'<div class="r-note"><b>Partial crawl.</b> {e(p5.get("caveat") or "The Site Audit crawl was stopped before it finished; scores and issues use the pages collected.")}</div>'
     out += grid("g3", [mod("Health score", "Site Audit: Health score", f'<div class="r-gc">{gauge(p5.get("health"), "Health")}<div class="r-m">{chg}</div></div>', "n/a"),
                        mod("AI Discoverability", "Site Audit: Health score", f'<div class="r-gc">{gauge(p5.get("ai"), "AI Discoverability")}<div class="r-m">{chg}</div></div>' if p5.get("ai") is not None else na_block("No AI Discoverability score."), "n/a"),
                        mod("Crawl", "Site Audit: Crawls", kpi([((p5.get("date") or "")[:10], "crawl date"), (e(h.get("status") or "—"), "status"), (f'{p5["score"]:.0f}', "combined score")]) +
@@ -789,6 +827,36 @@ def ai_page(c: Ctx):
     return out + tips_box(c, "P6")
 
 
+P7_COLS = (("web", "Web pages", "#334155"), ("reddit", "Reddit threads", "#FF8B00"), ("youtube", "YouTube videos", "#C0392B"))
+
+
+def p7_counts(s):
+    """Counts shown for P7 (adjusted when sample-judged, else raw)."""
+    p = s.get("p7") or {}
+    src = p.get("counts") if p.get("sample_precision") else p.get("raw_counts")
+    return {k: (src or {}).get(k) or 0 for k, _, _ in P7_COLS}
+
+
+def p7bars(c: Ctx):
+    """P7 stacked RAW-count bars (web | Reddit | YouTube), one shared scale across brands; counts only, no %."""
+    from applications._ai_search_score_render import RB_CSS
+    data = [(s, p7_counts(s)) for s in c.sites]
+    mx = max([sum(d.values()) for _, d in data] or [0]) or 1
+    h = '<div class="r-rb">'
+    for s, d in data:
+        n = sum(d.values())
+        lab = c.site_html(s)
+        if not n:
+            h += f'<div class="r-rbr"><div class="rbh"><span>{lab}</span><span class="r-m">no mentions</span></div></div>'
+            continue
+        segs = "".join(f'<i style="width:{d[k] / mx * 100:.3f}%;background:{col}" title="{t} {d[k]:,}"></i>' for k, t, col in P7_COLS if d[k])
+        h += (f'<div class="r-rbr"><div class="rbh"><span>{lab}</span><b>{compact(n)} mentions</b></div><div class="rbb">{segs}</div>'
+              f'<div class="rbl">' + " · ".join(f'<span style="--c:{col}">{d[k]:,} {t.lower().replace("web pages", "web pages")}</span>' for k, t, col in P7_COLS) + '</div></div>')
+    h += '<div class="r-leg">' + "".join(f'<span style="--c:{col}">{t}</span>' for _, t, col in P7_COLS) + '</div>'
+    h += '<div class="r-m">Raw mention counts (sample-adjusted); bar length = number of mentions, same scale for every brand.</div></div>'
+    return RB_CSS + h
+
+
 def web_page(c: Ctx):
     b = c.brand
     out = head(c, "P7")
@@ -812,13 +880,10 @@ def web_page(c: Ctx):
             pr = info.get("precision")
             if pr is None:
                 return f'{compact(raw)} <span class="r-m">(no sample: not adjusted)</span>' if raw else compact(raw)
-            return (f'{compact(raw)} &rarr; <b>{compact(a)}</b><div class="r-m">{round(pr * 100)}% real ({info.get("yes")}/{info.get("judged")} sampled)</div>')
+            return (f'{compact(raw)} &rarr; <b>{compact(a)}</b><div class="r-m">{info.get("yes")} of {info.get("judged")} sampled judged real</div>')
         rows.append([c.site_html(s), cell("web"), cell("reddit"), cell("youtube"),
                      ", ".join(p7s.get("sources_used") or []) or "—"])
-        tot = sum((adj.get(k) if p7s.get("sample_precision") else cn.get(k)) or 0 for k in ("web", "reddit", "youtube"))
-        if tot:
-            srows.append((s, [((adj.get(k) if p7s.get("sample_precision") else cn.get(k)) or 0) / tot * 100 for k in ("web", "reddit", "youtube")]))
-    sp = stack(c, srows, ["#334155", "#FF8B00", "#C0392B"], ["Web pages", "Reddit threads", "YouTube videos"]) if srows else na_block()
+    sp = p7bars(c) if any(sum(p7_counts(s).values()) for s in c.sites) else na_block()
     note = ('Full Brand Radar index counts of pages containing each brand name (raw) &rarr; adjusted count, which is the raw count multiplied by the share of a sample '
             '(up to 100 items per source) that an AI model judged to be really this brand. Common-word names match many unrelated pages, so the adjusted count is the one scored. '
             'The sample size is the denominator shown under each count; the judged items are listed in the raw data below.') if any_adj else \

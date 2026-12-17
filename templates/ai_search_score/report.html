@@ -114,7 +114,7 @@ a.r-tile:hover{border-color:var(--blue);box-shadow:0 2px 10px rgba(58,87,252,.12
 .r-chips{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}.r-chips button{border:1px solid #9ca3af;border-radius:999px;background:#f3f4f6;padding:1px 11px;font:11.5px Inter,system-ui,sans-serif;cursor:pointer}
 .r-chips button.a{background:#374151;color:#fff;border-color:#374151}
 .qg{border:1px solid var(--line);border-radius:8px;margin:8px 0;overflow:hidden}.qg h5{margin:0;padding:5px 10px;font-size:12px;color:#fff}
-.qg.pos h5{background:#2E8B3E}.qg.men h5{background:#6b7280}.qg.neg h5{background:#C0392B}
+.qg.pos h5{background:#2E8B3E}.qg.men h5{background:#6b7280}.qg.neg h5{background:#C0392B}.qg.mix h5{background:#B98200}
 .qi{display:grid;grid-template-columns:1fr auto;gap:10px;padding:7px 10px;border-top:1px solid #f1f2f4;align-items:start}
 .qi .t{font-size:12.5px}.qi .n{white-space:nowrap;font-size:11px;text-align:right}.qi .n b{font-size:15px;display:block}
 .qi .t.m{color:#9ca3af}
@@ -155,7 +155,11 @@ a.r-tile:hover{border-color:var(--blue);box-shadow:0 2px 10px rgba(58,87,252,.12
 <div class="flex flex-wrap items-center gap-2 mb-2 text-secondary">
   <a href="{{ url_for('ai_search_score.scores_list') }}" class="text-link hover:underline">← Scores</a>
   <a href="{{ url_for('ai_search_score.score_view', sid=c.sub.id) }}" class="text-link hover:underline">Raw scoring view</a>
-  <span class="text-caption text-subtle ml-auto">Internal preview · snapshot #{{ c.snap.id }}</span>
+  <span class="ml-auto inline-flex items-center gap-2">
+    <span class="text-caption text-subtle">Portal password: <code class="px-1 rounded bg-surface-2 text-primary select-all">{{ portal_pw }}</code></span>
+    {% if portal_url %}<a href="{{ portal_url }}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium bg-accent hover:bg-accent-hover text-on-accent">Public portal ↗</a>{% endif %}
+  </span>
+  <span class="text-caption text-subtle basis-full text-right">Internal preview · snapshot #{{ c.snap.id }}</span>
 </div>
 <div class="rp">
   <div class="rp-top"><span class="rp-prev">INTERNAL PREVIEW</span><span><b>{{ c.brand.name }}</b> · {{ c.brand.domain }}</span><span>Rendered from stored snapshot #{{ c.snap.id }}, no live Ahrefs calls</span></div>
@@ -209,7 +213,7 @@ function openDrawer(a){
 var qd=document.getElementById('qdata');
 if(qd){
   var QD=JSON.parse(qd.textContent),QS=JSON.parse(document.getElementById('qsites').textContent);var st={b:'0',p:'all'};
-  var G=[['recommended','pos','Recommended'],['mentioned','men','Mentioned'],['discouraged','neg','Discouraged']];
+  var G=[['recommended','pos','Recommended'],['mixed','mix','Mixed'],['mentioned','men','Mentioned'],['negative','neg','Negative']];
   var PN={all:'All',chatgpt:'ChatGPT',aio:'AI Overviews'};
   function qr(){
     var d=QD[st.b],h='';
@@ -228,11 +232,11 @@ if(qd){
   qr();
 }
 /* raw data */
-var xd=document.getElementById('xldata');
+var xd=document.getElementById('xl');
 if(xd){
-  var D=JSON.parse(xd.textContent),BD=JSON.parse(document.getElementById('xlbadges').textContent),root=document.getElementById('xl'),cur=Object.keys(D)[0],q='',col=-1,asc=1;
+  var xdd=document.getElementById('xldata'),D=xdd?JSON.parse(xdd.textContent):{},BD=JSON.parse(document.getElementById('xlbadges').textContent),root=document.getElementById('xl'),cur=root.querySelector('.r-tabs button').getAttribute('data-t'),q='',col=-1,asc=1;
   var tb=document.getElementById('xltb'),inp=document.getElementById('xlq');
-  function rr(){var d=D[cur];var rows=d.r.filter(function(r){return !q||r.join(' ').toLowerCase().indexOf(q)>-1});
+  function rr(){var d=D[cur];if(!d){tb.innerHTML='<div class="r-m" style="padding:8px">Loading…</div>';return}var rows=d.r.filter(function(r){return !q||r.join(' ').toLowerCase().indexOf(q)>-1});
     if(col>-1)rows=rows.slice().sort(function(a,b){var x=a[col],y=b[col];var nx=parseFloat(x),ny=parseFloat(y);var c=(!isNaN(nx)&&!isNaN(ny))?nx-ny:String(x).localeCompare(String(y));return c*asc});
     var h='<table class="r-t"><thead><tr>'+d.h.map(function(x,i){return '<th data-c="'+i+'">'+esc(x)+'</th>'}).join('')+'</tr></thead><tbody>';
     rows.forEach(function(r){h+='<tr>'+r.map(function(x){return '<td>'+esc(x)+'</td>'}).join('')+'</tr>'});
@@ -243,7 +247,10 @@ if(xd){
     document.getElementById('xlb').innerHTML=pbd(BD[cur]||'n/a');
     document.getElementById('xlcsv').href=CSVB+'?tab='+encodeURIComponent(cur)+(SNAP?'&snap='+SNAP:'');}
   root.querySelector('.r-tabs').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;cur=b.getAttribute('data-t');col=-1;q='';inp.value='';this.querySelectorAll('button').forEach(function(x){x.classList.toggle('a',x===b)});rr()});
-  inp.oninput=function(){q=inp.value.toLowerCase();rr()};rr();
+  inp.oninput=function(){q=inp.value.toLowerCase();rr()};
+  var lazy=!!xdd;function load(){if(lazy)return;lazy=true;fetch(root.getAttribute('data-src')).then(function(r){return r.json()}).then(function(j){D=j;rr()}).catch(function(){tb.innerHTML='<div class="r-m" style="padding:8px">Could not load raw data. Reload to retry.</div>'})}
+  rr();
+  if('IntersectionObserver' in window){new IntersectionObserver(function(en,ob){if(en[0].isIntersecting){ob.disconnect();load()}},{rootMargin:'400px'}).observe(root)}else load();
 }
 })();
 </script>

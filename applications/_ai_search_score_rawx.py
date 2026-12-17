@@ -31,7 +31,7 @@ GAPS = [
      "One export_many call per issue (Ahrefs rows ~ pages affected); ~10-50 calls per report to store all issue pages."),
     ("P6 AI referrers / landing pages", "Only the top 10 rows are stored for each.", "One traffic_breakdown call each with limit 100 (same call count as now)."),
     ("P6 Monthly traffic", "Monthly AI / Direct / total visits are stored; other channels per month (organic, social...) are not.", "One extra traffic_summary call per channel and brand."),
-    ("P4 Search demand", "Monthly values come from Brand Radar timelines (stored per country). Underlying search queries are only stored as the keyword lists in P4.", "None needed."),
+    ("P4 Search demand", "Report figure = current monthly volume (Brand Radar search demand results); monthly values and the trend come from Brand Radar timelines (stored per country). Underlying search queries are only stored as the keyword lists in P4.", "None needed."),
     ("P7 Web mentions", "See the P7 sample tables: only the first ~100 web pages, Reddit threads and YouTube videos are stored (not the full index counts).", "Raise the page limits on the P7 calls (1 call per 100 rows)."),
 ]
 
@@ -210,6 +210,25 @@ def _topic_rows(c):
 
 TOP_HEAD = ["Topic", "Pool brand (the answer is in this brand's pool)", "Brands named in the answer (name match, all brands in the set)", "Platform",
             "Prompt / query", "Pool brand is subject", "Search volume", "Answer date", "Answer"]
+
+
+# ---------------------------------------------------------------- P2 drawbacks
+DRAW_HEAD = ["Brand", "Platform", "Label", "Prompt / query", "Search volume", "Answer date", "Negative point(s) named in the answer", "Answer"]
+
+
+def _drawback_rows(c):
+    """One row per P2 subject answer (pool only; custom-prompt answers excluded, like P2) that lists a real negative point (q4_worst_things): the Mixed and Negative answers (plus explicit steer-aways, which may name none)."""
+    from applications._ai_search_score_report import real_drawbacks
+    sel = [(a, real_drawbacks(a["x"])) for a in c.answers if a["subject"]]
+    sel = [(a, d) for a, d in sel if d or a["label"] == "negative"]
+    sel.sort(key=lambda t: (t[0]["site"], t[0]["platform"], -(t[0]["vol"] or 0), t[0]["id"]))
+    resp = _resp(c, [a["id"] for a, _ in sel])
+    rows, meta = [], []
+    for a, d in sel:
+        rows.append([c.sites[a["site"]]["name"], PLAT[a["platform"]], a["label"] or "", a["question"], a["vol"], a["date"],
+                     " | ".join(d), _clean(c, resp.get(a["id"]) or "")])
+        meta.append({"id": a["id"]})
+    return rows, meta
 
 
 # ---------------------------------------------------------------- P2 cited pages
@@ -401,6 +420,7 @@ def extend(c, T):
         lambda: put("Drift answers", DR_HEAD, _drift_rows(c)),
         lambda: put("Topic answers", TOP_HEAD, _topic_rows(c)),
         lambda: put("Cited pages (all)", CP_HEAD, _cited_rows(c)),
+        lambda: put("Mixed & negative answers", DRAW_HEAD, _drawback_rows(c)),
         lambda: _traffic_tables(c, T),
         lambda: _demand(c, T),
     ]
@@ -426,12 +446,13 @@ def _demand(c, T):
 
 
 NEW_TABS = {
-    "P1": ["Topic answers"], "P2": ["Cited pages (all)"], "P3": ["Fact sheet answers", "Drift answers"],
+    "P1": ["Topic answers"], "P2": ["Cited pages (all)", "Mixed & negative answers"], "P3": ["Fact sheet answers", "Drift answers"],
     "P4": ["Search demand by country"], "P6": ["Monthly traffic by channel"],
 }
 NEW_META = {
     "Topic answers": ("All", "One row per stored pool answer: its topic (LLM assignment), the brands named in the text, platform, prompt and the full cleaned answer."),
     "Cited pages (all)": ("All", "Every page cited in stored answers that name a competitor and not your brand (not only the top 10), one row per page x answer, with the full answer."),
+    "Mixed & negative answers": ("All", "One row per stored subject answer (pool only; custom-prompt answers excluded, as in the Recommended score) labelled Mixed or Negative: it names a negative point about the brand or its products ('worst things' reading, 'not stated' ignored; pricing and plan limits count), or steers the reader away. Brand, platform, label, prompt, the negative point(s) and the full answer."),
     "Fact sheet answers": ("All", "One row per stored answer x fact question (Q1-Q6): value read from the answer, assigned tag, whether it counted, prompt, source (pool or custom prompt) and full answer. Top 50 subject answers per brand and platform, plus custom prompts."),
     "Drift answers": ("All", "The individual answers behind the drift comparison: current answers (readings shown) and the older-period answers as stored (the LLM reading of older answers was not stored)."),
     "Search demand by country": ("All", "Worldwide reports only: the stored Brand Radar timeline per country, last 12 complete months."),

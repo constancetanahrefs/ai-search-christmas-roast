@@ -50,7 +50,7 @@ TT = {
  "P2.pillar": [
   "Answer sample = the 200 most-searched AI answers per site and platform that name the site.",
   "Take each site's subject answers from it: answers that really mean the brand and describe, compare, list or recommend it.",
-  "An AI model labels each answer: Recommended = 100 points, Mentioned = 30, Discouraged = 0 (a second AI check confirms every Discouraged).",
+  "An AI model labels each answer Recommended or Mentioned (or a steer-away) and lists the negative points it names. Any negative point (about the brand or its products, pricing and plan limits included) turns Recommended into Mixed and Mentioned into Negative. Points: Recommended 100, Mixed 50, Mentioned 30, Negative 0.",
   "Set average = the average points of all labelled subject answers in the set.",
   "Raw = (the site's sum of points + 3 × set average) ÷ (the site's answers + 3).",
   "If the site has fewer than 15 answers, multiply raw by answers ÷ 15.",
@@ -60,22 +60,23 @@ TT = {
   "Answer sample = the 200 most-searched AI answers per site and platform that name the site; use each site's subject answers from it.",
   "An AI model labels each one. Recommended: named best or first choice, in a recommended shortlist with positive framing, or called popular, widely used, well established or trusted.",
   "Mentioned: named neutrally among options, in passing, or as an example or comparison.",
-  "Discouraged: the answer steers the reader away (warned against, worse than alternatives, not for this use, cannot do what is needed).",
-  "A second AI check confirms each Discouraged label; a plan limit, like a short free trial, is not Discouraged.",
+  "Mixed: the answer would be Recommended but also names a negative point about the brand or its products (pricing and plan limits count, e.g. a limited trial or expensive at scale).",
+  "Negative: the answer only mentions the brand and names a negative point, or steers the reader away (warned against, worse than alternatives, not for this use).",
+  "Mentioned and Recommended carry no negative point.",
   "Bars = the number of answers with each label, per site."
  ],
  "P2.by_platform": [
   "Answer sample = the 200 most-searched AI answers per site and platform that name the site.",
   "Take your brand's labelled subject answers from it, using the same labels as Positioning per site.",
-  "Count Recommended, Mentioned and Discouraged answers separately for ChatGPT and AI Overviews."
+  "Count Recommended, Mixed, Mentioned and Negative answers separately for ChatGPT and AI Overviews."
  ],
  "P2.counts": [
-  "These are the exact counts behind the bars: Recommended, Mentioned and Discouraged subject answers per brand.",
-  "Answers = Recommended + Mentioned + Discouraged for that brand.",
+  "These are the exact counts behind the bars: Recommended, Mixed, Mentioned and Negative subject answers per brand.",
+  "Answers = Recommended + Mixed + Mentioned + Negative for that brand.",
   "Click a number to read those answers."
  ],
  "P2.quotes": [
-  "For each labelled answer, an AI model picks one quote of up to 25 words.",
+  "For each labelled answer, an AI model picks one quote of up to 25 words (Mixed and Negative answers also show the negative point they name).",
   "Quotes with similar meaning (similarity of 0.80 or more) are grouped.",
   "Each group shows its most typical quote and the number of answers in the group.",
   "Groups are ranked by that number."
@@ -93,7 +94,7 @@ TT = {
   "Gap = your share − the leader's share, in percentage points."
  ],
  "P2.weights": [
-  "Each labelled subject answer earns points: Recommended 100, Mentioned 30, Discouraged 0.",
+  "Each labelled subject answer earns points: Recommended 100, Mixed 50, Mentioned 30, Negative 0.",
   "These points feed the P2 score."
  ],
  "P2.recfor": [
@@ -147,10 +148,10 @@ TT = {
   "Lowest agreement = the counted question with your lowest agreement %."
  ],
  "P4.pillar": [
-  "Take monthly searches for brand-name-only keywords in Brand Radar in the report country (Worldwide = all countries added).",
-  "Volume = the monthly average of the last 3 complete months.",
+  "Take the CURRENT monthly search volume of the brand-name keywords in Brand Radar (search demand results, exact brand name only) in the report country (Worldwide = global volume). This is the same sum as the keyword-level export.",
+  "Volume = current monthly search volume (Ahrefs' current rounded figure; before 16 Dec the report used the 3-month average from the timeline).",
   "Level points = 100 × log10(1 + volume) ÷ log10(1 + 1,000,000), capped at 100 (1,000 → 50, 10,000 → 67).",
-  "Trend = (volume − volume in the same 3 months a year earlier) ÷ the year-earlier volume, capped at −50% to +50%.",
+  "Trend (still from the monthly timeline) = (last 3 complete months − the same 3 months a year earlier) ÷ the year-earlier figure, capped at −50% to +50%.",
   "Trend points = 50 + 100 × trend (−50% = 0, no change = 50, +50% = 100).",
   "Score = 80% level points + 20% trend points (level points only if there is no year-ago data).",
   "If the biggest brand in the set has under 100 searches a month, P4 is left out for everyone."
@@ -160,12 +161,12 @@ TT = {
   "Each month's value = that month ÷ the brand's own 12-month average × 100, so brands of different size fit on one chart; 100 = its normal month."
  ],
  "P4.key": [
-  "Searches / mo = your average monthly branded searches over the last 3 complete months.",
+  "Searches / mo = your current monthly branded search volume (brand-name keywords, Ahrefs current figure).",
   "Trend = that average ÷ the average of the same 3 months a year earlier − 1.",
-  "Share = your 3-month average ÷ the sum of all brands' 3-month averages in the set."
+  "Share = your current volume ÷ the sum of all brands' current volumes in the set."
  ],
  "P4.growth": [
-  "For every brand in the set, show the same three numbers as Key numbers: 3-month average searches / mo, change vs the same 3 months a year earlier, and share of the set's total."
+  "For every brand in the set, show the same three numbers as Key numbers: current searches / mo, change vs the same 3 months a year earlier, and share of the set's total."
  ],
  "P4.keywords": [
   "Take Brand Radar's search demand keyword list for your brand name(s).",

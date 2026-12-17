@@ -6,7 +6,7 @@ import math
 from markupsafe import Markup
 
 from applications import _ai_search_score_scoring as sc
-from applications._ai_search_score_report import (BLUE, MEN, NEG, ORANGE, PILLARS, PLAT, POS, SUB_POOL, Ctx, agreement_pct,
+from applications._ai_search_score_report import (BLUE, MEN, MIX, NEG, ORANGE, PILLARS, PLAT, POS, SUB_POOL, Ctx, agreement_pct,
                                                   compact, e, fact_sheet, leader, num, p1_shares, p2_by_platform, pct,
                                                   quote_clusters, cited_pages, Q_SHORT, tips)
 
@@ -94,29 +94,30 @@ def hbars(c: Ctx, rows, fmt=lambda v: f"{v:.0f}", maxv=None, unit=""):
     return h + "</div>"
 
 
-def diverging(c: Ctx, rows, label_html=None):
-    """rows: [(label_html, rec, men, dis)] counts. Mentioned centred on the axis, Recommended right, Discouraged left."""
-    data = []
-    for lab, r, m, d in rows:
-        n = r + m + d
-        data.append((lab, *(((x / n * 100) if n else 0) for x in (r, m, d)), n, r, m, d))
-    mx = max([(d[2] / 2 + max(d[1], d[3])) for d in data] or [1]) or 1
-    k = 44 / mx
-    h = '<div class="r-dv"><div class="r-dvh"><span>← Discouraged</span><span>Recommended →</span></div><div class="r-dvb"><div class="ax"></div>'
-    for lab, rp, mp, dp, n, rc, mc, dc in data:
+def rawbars(c: Ctx, rows):
+    """rows: [(label_html, recommended, mixed, mentioned, negative)] RAW answer counts, no percentages.
+    Stacked horizontal bar Negative | Mentioned | Mixed | Recommended; bar length = total answers on ONE shared scale across rows."""
+    mx = max([r + x + m + d for _, r, x, m, d in rows] or [0]) or 1
+    h = '<div class="r-rb">'
+    for lab, r, x, m, d in rows:
+        n = r + x + m + d
         if not n:
-            h += f'<div class="r-dvr empty"><span class="dvl">{lab}</span><span class="dvn" style="left:52%">no labelled answers</span></div>'
+            h += f'<div class="r-rbr"><div class="rbh"><span>{lab}</span><span class="r-m">no labelled answers</span></div></div>'
             continue
-        m, p, d = mp * k, rp * k, dp * k
-        l = 50 - m / 2
-        h += (f'<div class="r-dvr"><i class="sg neg" style="left:{l - d:.2f}%;width:{d:.2f}%" title="Discouraged {dc} of {n} ({dp:.0f}%)"></i>'
-              f'<i class="sg men" style="left:{l:.2f}%;width:{m:.2f}%" title="Mentioned {mc} of {n} ({mp:.0f}%)"></i>'
-              f'<i class="sg pos" style="left:{l + m:.2f}%;width:{p:.2f}%" title="Recommended {rc} of {n} ({rp:.0f}%)"></i>'
-              f'<span class="dvl">{lab}</span>'
-              f'<span class="dvn" style="right:{100 - (l - d) + 1:.2f}%">{dp:.0f}%</span><span class="dvn" style="left:{l + m + p + 1:.2f}%">{rp:.0f}%</span></div>')
-    h += ('</div><div class="r-leg"><span style="--c:%s">Discouraged</span><span style="--c:%s">Mentioned (centre)</span>'
-          '<span style="--c:%s">Recommended</span></div></div>') % (NEG, MEN, POS)
-    return h
+        segs = "".join(f'<i style="width:{v / mx * 100:.3f}%;background:{col}" title="{t} {v:,} (of {n:,} answers)"></i>'
+                       for v, col, t in ((d, NEG, "Negative"), (m, MEN, "Mentioned"), (x, MIX, "Mixed"), (r, POS, "Recommended")) if v)
+        h += (f'<div class="r-rbr"><div class="rbh"><span>{lab}</span><b>{n:,} answers</b></div>'
+              f'<div class="rbb">{segs}</div>'
+              f'<div class="rbl"><span style="--c:{POS}">{r:,} recommended</span> · <span style="--c:{MIX}">{x:,} mixed</span> · '
+              f'<span style="--c:{MEN}">{m:,} mentioned</span> · <span style="--c:{NEG}">{d:,} negative</span></div></div>')
+    h += ('<div class="r-leg"><span style="--c:%s">Negative</span><span style="--c:%s">Mentioned</span><span style="--c:%s">Mixed</span><span style="--c:%s">Recommended</span></div>'
+          '<div class="r-m">Raw answer counts; bar length = number of answers, same scale for every brand.</div></div>') % (NEG, MEN, MIX, POS)
+    return RB_CSS + h
+
+
+RB_CSS = ("<style>.r-rbr{margin:0 0 10px}.r-rbh,.rbh{display:flex;justify-content:space-between;gap:8px;font-size:13px}"
+          ".rbb{display:flex;height:14px;margin:3px 0;background:transparent}.rbb i{display:block;height:100%}"
+          ".rbl{font-size:12px;color:#555}.rbl span:before{content:'';display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c);margin-right:4px}</style>")
 
 
 def stack(c: Ctx, rows, colors, labels):

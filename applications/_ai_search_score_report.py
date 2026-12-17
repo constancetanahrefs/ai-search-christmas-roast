@@ -22,7 +22,7 @@ from applications._ai_search_score_models import AssSubmission
 BLUE = "#3A57FC"
 ORANGE = "#FF8B00"       # UI accent only
 COMP = ["#6A3D9A", "#17BECF", "#D81B8A", "#7A5C00", "#5B6B7F"]   # purple, teal, magenta, brown, slate
-POS, MEN, NEG = "#2E8B3E", "#9A9A9A", "#C0392B"
+POS, MEN, NEG, MIX = "#2E8B3E", "#9A9A9A", "#C0392B", "#E0A100"
 SLUGS = ["share-of-voice", "recommended", "consistency", "branded-search", "technical", "ai-traffic", "web-mentions"]
 PILLARS = {  # key: (n, title, slug, short label)
     "P1": (1, "Share of voice", "share-of-voice", "Share of voice"),
@@ -155,7 +155,7 @@ class Ctx:
                 self._answers.append({"id": r.id, "site": r.site_idx, "platform": r.platform, "source": r.source,
                                       "question": r.question, "vol": r.search_volume, "date": (r.updated_at or "")[:10],
                                       "x": x, "subject": subj,
-                                      "label": sc.LABEL3.get(x.get("label")) if subj else None})
+                                      "label": sc.p2_label(x) if subj else None})
         return self._answers
 
     def subject(self, site, platform=None, label=None):
@@ -289,7 +289,42 @@ def p2_by_platform(c: Ctx, site=0):
     for p in sc.PLATFORMS:
         cnt = collections.Counter(a["label"] for a in c.subject(site, p) if a["label"])
         n = sum(cnt.values())
-        out[p] = {"n": n, "recommended": cnt["recommended"], "mentioned": cnt["mentioned"], "discouraged": cnt["discouraged"]}
+        out[p] = {"n": n, "recommended": cnt["recommended"], "mixed": cnt["mixed"], "mentioned": cnt["mentioned"], "negative": cnt["negative"]}
+    return out
+
+
+real_drawbacks = sc.real_drawbacks   # moved to scoring (17 Dec): the Mixed / Negative rule needs it
+
+
+def p2_counts(c: Ctx, site, platform=None):
+    cnt_ = collections.Counter(a["label"] for a in c.subject(site, platform) if a["label"])
+    return {"recommended": cnt_["recommended"], "mixed": cnt_["mixed"], "mentioned": cnt_["mentioned"], "negative": cnt_["negative"],
+            "n": cnt_["recommended"] + cnt_["mixed"] + cnt_["mentioned"] + cnt_["negative"]}
+
+
+def p2_drawbacks(c: Ctx, max_ex=5):
+    """{site_idx: {"all","chatgpt","aio": count of subject (pool) answers listing a real drawback, "examples": [{id, platform, text}]}}.
+    Same answer set as P2 (pool answers where the brand is the subject; custom-prompt answers excluded). Stored data only."""
+    out = {}
+    for s in c.sites:
+        d = {"all": 0, "chatgpt": 0, "aio": 0, "examples": []}
+        cands, seen = [], set()
+        for a in c.subject(s["idx"]):
+            db = real_drawbacks(a["x"])
+            if not db:
+                continue
+            d["all"] += 1
+            d[a["platform"]] = d.get(a["platform"], 0) + 1
+            cands.append((-(a["vol"] or 0), a["id"], a, db[0]))
+        for _, _, a, t in sorted(cands, key=lambda t: t[:2]):
+            k = t.lower()[:60]
+            if k in seen:
+                continue
+            seen.add(k)
+            d["examples"].append({"id": a["id"], "platform": a["platform"], "text": t})
+            if len(d["examples"]) >= max_ex:
+                break
+        out[s["idx"]] = d
     return out
 
 
@@ -395,14 +430,14 @@ def _cluster(quotes, vecs=None):
 
 def quote_clusters(c: Ctx):
     """{site_idx: {label: [ {quote, n, chatgpt, aio, ids[]} sorted by n ]}} + per-site platform totals."""
-    got = _cache_get(c.snap.id, "quotes_v2")
+    got = _cache_get(c.snap.id, "quotes_v3")
     if got is not None:
         return {int(k): v for k, v in got.items()}
     res = {}
     groups_in = {}
     allq = []
     for s in c.sites:
-        for label in ("recommended", "mentioned", "discouraged"):
+        for label in ("recommended", "mixed", "mentioned", "negative"):
             qs = [{"quote": (a["x"].get("quote") or "").strip(), "platform": a["platform"], "id": a["id"]}
                   for a in dedupe_answers([a for a in c.subject(s["idx"], None, label) if (a["x"].get("quote") or "").strip()])][:150]
             groups_in[(s["idx"], label)] = (len(allq), qs)
@@ -420,7 +455,7 @@ def quote_clusters(c: Ctx):
         groups.sort(key=lambda g: -g["n"])
         res[i][label] = {"clusters": groups[:5], "total": len(qs),
                          "chatgpt": sum(g["chatgpt"] for g in groups), "aio": sum(g["aio"] for g in groups)}
-    _cache_put(c.snap.id, "quotes_v2", res)
+    _cache_put(c.snap.id, "quotes_v3", res)
     return res
 
 
@@ -579,8 +614,12 @@ def answer_rows(c: Ctx, ans, site=None):
     for a in ans:
         kws = c.sites[a["site"]]["keywords"] if a["site"] < len(c.sites) else []
         q = a["x"].get("quote") or ""
+        neg = real_drawbacks(a["x"]) if a["label"] in ("mixed", "negative") else []
+        exc = _clean(q) or excerpt(resp.get(a["id"], ""), kws)
+        if neg:
+            exc += " — Negative point: " + "; ".join(_clean(t) for t in neg[:3])
         rows.append({"question": a["question"], "platform": PLAT[a["platform"]], "label": (a["label"] or "").title() or "—",
-                     "excerpt": _clean(q) or excerpt(resp.get(a["id"], ""), kws),
+                     "excerpt": exc,
                      "html": answer_html(resp.get(a["id"], ""), q, kws), "date": a["date"]})
     return rows
 
@@ -701,7 +740,7 @@ def lowdata_answers(c: Ctx, site, platform):
     return groups
 
 
-def raw_tables(c: Ctx, full=True):
+def _raw_tables_build(c: Ctx, full=True):
     T = collections.OrderedDict()
     c.rowmeta = {}   # tab -> per-row dict(id=answer id) or dict(topic=, site=) for the on-page viewers
     sh = p1_shares(c)
@@ -771,9 +810,9 @@ def raw_tables(c: Ctx, full=True):
         dif = None if (ins is None or not rep) else (ins - rep) / rep
         ok = "n/a" if dif is None else ("Matches" if abs(dif) <= 0.15 else "Differs")
         note = ("" if not d.get("truncated") else f"Keyword list capped at {len(kws)} of {d.get('count')}. ") + \
-               ("Report figure averages the last 3 months; keyword volumes are Ahrefs' current rounded figure, so they differ when demand moved recently." if ok == "Differs" else "")
+               ("Report figure is the current volume; it differs from the keyword sum only if this snapshot was scored before the 16 Dec change." if ok == "Differs" else "")
         tr = (s_.get("p4") or {}).get("trend")
-        rows.append([s_["name"], c.country_label, rep, " + ".join(last3) if last3 else None,
+        rows.append([s_["name"], c.country_label, rep, (s_.get("p4") or {}).get("timeline_3m_avg", round(sum(tl.get(m) or 0 for m in last3) / len(last3)) if last3 else None),
                      None if tr is None else round(tr * 100, 1)] +
                     [None if tl.get(m) is None else round(tl.get(m)) for m in months] +
                     [ins, allk, None if dif is None else round(dif * 100, 1), ok, note])
@@ -781,7 +820,7 @@ def raw_tables(c: Ctx, full=True):
         for k in kws:
             krows.append([s_["name"], c.country_label, k.get("keyword"), k.get("volume"), f"Current (Ahrefs, fetched {asof})",
                           "Yes" if k.get("in_p4_scope") else "No"])
-    T["Search demand"] = (["Brand", "Country", "Report figure (avg of last 3 months)", "Months averaged", "Year-on-year trend % (capped ±50)"] + months +
+    T["Search demand"] = (["Brand", "Country", "Report figure (current monthly search volume)", "3-month timeline average (for reference)", "Year-on-year trend % from timeline (last 3 months vs same 3 a year earlier, capped ±50)"] + months +
                           ["Brand-name keyword volume (current)", "All listed keywords volume (current)", "Keyword vs report figure %", "Check", "Note"], rows)
     if krows:
         T["Search demand by keyword"] = (["Brand", "Country", "Keyword", "Volume", "Volume as of", "Counted in report figure?"], krows)
@@ -932,9 +971,9 @@ TAB_META = {
     "Fact sheets": ("All", "Consistency is scored for the submitting brand only; competitor rows are shown for comparison. LLM fact-sheet questions asked of the stored answers."),
     "Drift": ("All", "Older vs. current consensus per question, from stored answers."),
     "Custom-prompt answers": ("All", "Answers from your custom prompts (source = custom prompt); used on the 'now' side of drift only."),
-    "Search demand": ("All", "One row per brand. Report figure = average of the last 3 complete months of Brand Radar branded search demand (exact brand name only); the 12 monthly values it comes from are the month columns. Keyword columns sum the keyword table below (Ahrefs' current volume) and check it against the report figure (Matches = within 15%)."),
+    "Search demand": ("All", "One row per brand. Report figure = CURRENT monthly search volume of the exact brand-name keyword(s) (Brand Radar search demand results; the same sum as the keyword-level table, so report and export match). The 12 monthly timeline values are shown for context; the year-on-year trend still comes from the timeline (last 3 complete months vs the same 3 a year earlier). Check = report figure vs the keyword sum (Matches = within 15%)."),
     "Search demand by keyword": ("All", "Brand Radar search_demand_results per brand (same brand entity and country as the P4 timelines). Volume = Ahrefs' current rounded monthly volume per keyword (no per-month keyword history exists). P4 counts only keywords equal to the brand name (query_scope brand_name_only); other branded keywords are listed for context (flag column)."),
-    "Search demand reconciliation": ("All", "Per brand: report figure (3-month average) and latest month from the timelines vs the sum of the keyword rows. Result = Matches when within 15% of the latest month; Differs rows are explained in the Note column."),
+    "Search demand reconciliation": ("All", "Per brand: report figure (current monthly volume) and latest timeline month from the timelines vs the sum of the keyword rows. Result = Matches when within 15% of the latest month; Differs rows are explained in the Note column."),
     "Top branded keywords": ("All", "Brand keywords of the main brand with the highest search volume (sample, top rows)."),
     "Site Audit": ("n/a", "Latest Ahrefs Site Audit crawl."),
     "Site Audit issues": ("n/a", "Latest Ahrefs Site Audit crawl; examples are a sample of affected URLs."),
@@ -970,6 +1009,35 @@ for _k, _tabs in _rawx.NEW_TABS.items():
 TAB_META.update(_rawx.NEW_META)
 
 
+def _raw_fp(c: Ctx):
+    import hashlib
+    return hashlib.md5((json.dumps(c.extras, default=str, sort_keys=True) + f"|{len(c.answers)}|{c.snap.id}").encode()).hexdigest()[:10]
+
+
+def raw_tables(c: Ctx, full=True):
+    """Cached wrapper (per snapshot + fingerprint of extras/answers). Restores c.rowmeta. ~3s uncached, ~0.1s cached."""
+    key = "rawt_" + _raw_fp(c)
+    got = _cache_get(c.snap.id, key)
+    if got:
+        c.rowmeta = got["meta"]
+        return collections.OrderedDict((n, (h, rows)) for n, h, rows in got["t"])
+    T = _raw_tables_build(c, full)
+    try:
+        _cache_put(c.snap.id, key, {"t": [[n, h, r] for n, (h, r) in T.items()], "meta": c.rowmeta})
+        _cache_put(c.snap.id, "rawc_" + _raw_fp(c), {"n": {n: len(r) for n, (h, r) in T.items()}})
+    except Exception:  # noqa: BLE001
+        db_session.rollback()
+    return T
+
+
+def raw_counts(c: Ctx):
+    got = _cache_get(c.snap.id, "rawc_" + _raw_fp(c))
+    if got:
+        return got["n"]
+    raw_tables(c)
+    return {n: len(r) for n, (h, r) in raw_tables(c).items()}
+
+
 def csv_bytes(headers, rows):
     b = io.StringIO()
     w = csv.writer(b)
@@ -998,8 +1066,9 @@ def tips(c: Ctx, key):
         p2 = b.get("p2") or {}
         if p2.get("n"):
             T.append((f"Make your positioning explicit on the pages AI reads: who you are best for and what you do better than named alternatives, backed by proof such as data, customer results and reviews (recommended in {pct(p2['pct_recommended'])} of {p2['n']} answers).", "Brand Radar: AI responses"))
-            if p2.get("discouraged"):
-                T.append((f"Read the quotes above and fix the underlying point on your site, or publish evidence that answers the objection ({p2['discouraged']} answers discourage you).", "Brand Radar: AI responses"))
+            neg_n = (p2.get("negative") or 0) + (p2.get("mixed") or 0)
+            if neg_n:
+                T.append((f"Read the negative points in the quotes above (pricing, plan limits, missing features) and fix the underlying point on your site, or publish evidence that answers the objection ({neg_n} answers name a negative point about you, {p2.get('mixed') or 0} of them still recommend you).", "Brand Radar: AI responses"))
         lv, ls = leader(c, lambda s: (s.get("p2") or {}).get("pct_recommended"))
         if ls and ls["idx"] != 0:
             T.append((f"Study the pages AI cites for {ls['name']} and close the gap with content that makes a clearer, better-evidenced case ({ls['name']} is recommended in {pct(lv)} of its answers).", "Brand Radar: AI responses"))
@@ -1018,7 +1087,7 @@ def tips(c: Ctx, key):
         p4 = b.get("p4") or {}
         lv, ls = leader(c, lambda s: (s.get("p4") or {}).get("volume"))
         if ls and ls["idx"] != 0 and lv:
-            T.append((f"Build brand-name demand with digital PR, partnerships, original research and community presence that make people search for you by name ({num(p4.get('volume'))} brand searches a month vs {num(lv)} for {ls['name']}).", "Brand Radar: Search demand"))
+            T.append((f"Build brand-name demand with digital PR, partnerships, original research and community presence that make people search for you by name ({num(p4.get('volume'))} brand searches a month (current volume) vs {num(lv)} for {ls['name']}).", "Brand Radar: Search demand"))
         if p4.get("trend") is not None:
             T.append(((" Find what drove the drop in branded search and respond." if p4["trend"] < 0 else " Keep feeding the branded-search momentum.").strip()
                       + f" ({pct(p4['trend'], 0, True)} vs a year earlier)", "Brand Radar: Search demand"))

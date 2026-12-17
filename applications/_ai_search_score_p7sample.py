@@ -225,7 +225,27 @@ def p7_block(run: sc.Run, sid: int, sites, country: str, fallback_adjust: dict |
     """Full P7: sample fetch + judge + precision-adjusted scoring. Returns {idx: p7 dict} (same shape as pillar_p7 + sample info)."""
     raw = fetch_samples(run, sid, sites, country)
     judge_items(run, sid, sites, country)
-    return score_from(sites, raw, precision(sid, sites), fallback_adjust)
+    prec = precision(sid, sites)
+    # 16 Dec fallback: when the NAME matches only unrelated things (every source with >=10 judged items under 10% precision, e.g. Italian
+    # "muovi" = "you move"), sample and count on the DOMAIN string instead (a domain/URL mention is brand-specific), judged the same way.
+    fb = [st for st in sites if any(prec[(st["idx"], k)]["n"] >= 10 for k in sc.P7_SRC)
+          and all((prec[(st["idx"], k)]["precision"] or 0) < 0.10 for k in sc.P7_SRC if prec[(st["idx"], k)]["n"] >= 10)]
+    used = {}
+    if fb:
+        fsites = [{**st, "keywords": [st["domain"]]} for st in fb]
+        fraw = fetch_samples(run, sid, fsites, country)
+        judge_items(run, sid, fsites, country)
+        fprec = precision(sid, fsites)
+        for st in fb:
+            for k in sc.P7_SRC:
+                if fraw.get((st["idx"], k)) is not None:
+                    raw[(st["idx"], k)] = fraw[(st["idx"], k)]
+                    prec[(st["idx"], k)] = fprec[(st["idx"], k)]
+            used[st["idx"]] = st["domain"]
+    out = score_from(sites, raw, prec, fallback_adjust)
+    for i, d in used.items():
+        out[i]["adjusted_by"] = "domain-keyword fallback (name matched only unrelated items): " + d
+    return out
 
 
 def score_from(sites, raw, prec, fallback_adjust=None):

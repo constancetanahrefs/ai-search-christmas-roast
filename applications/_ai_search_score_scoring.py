@@ -2,10 +2,10 @@
 
 Implements the Stage 2 spec as calibrated in Stage 4 (v4) plus the decisions up to round 22:
   P1 share of AI mentions (ChatGPT; AI Overviews = tracker + keyword index), relative
-  P2 Recommended 100 / Mentioned 30 / Discouraged 0, shrink + damp x min(1, n/15), relative
+  P2 Recommended 100 / Mixed 50 / Mentioned 30 / Negative 0, shrink + damp x min(1, n/15), relative
   P3 key-question agreement (plain average), platforms with >= 15 subject answers, relative; dropped for the set
      when the brand has none
-  P4 branded search demand (Brand Radar, brand_name_only), fixed log scale 1M, 0.8 level + 0.2 trend
+  P4 branded search demand: CURRENT monthly volume of the brand-name keywords (Brand Radar search_demand_results, 16 Dec; was 3-month timeline average), fixed log scale 1M, 0.8 level + 0.2 trend (trend still from the timeline)
   P5 Site Audit (health + AI discoverability) / 2, brand only, absolute
   P6 AI + direct visits (12 months, fixed log 10M/month) 0.5 + AI share 0.3 (relative) + AI trend 0.2
   P7 Brand Radar web pages 1M (0.5), Reddit 100k (0.25), YouTube 1k (0.25); Content Explorer dropped (12 Dec);
@@ -22,6 +22,7 @@ import concurrent.futures as cf
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import traceback
@@ -48,9 +49,57 @@ CEIL = {"P4": 1_000_000, "P6": 10_000_000}
 P7_SRC = {"web": ("web_pages_results", 1_000_000, 0.5), "reddit": ("reddit_results", 100_000, 0.25),
           "youtube": ("youtube_videos_results", 1_000, 0.25)}
 P6_W = (0.5, 0.3, 0.2)
-PTS = {"top_pick": 100, "recommended": 100, "listed": 30, "mentioned": 30, "discouraged": 0}
+# 17 Dec (owner): P2 labels recommended 100 / mixed 50 / mentioned 30 / negative 0. Mixed = recommended or top pick BUT the answer names any
+# negative point about the brand or its products (q4_worst_things not 'not stated', pricing and plan limits included); Negative = listed/mentioned
+# with a negative point, or an explicit steer-away. Deterministic from the stored reading.
+PTS = {"recommended": 100, "mixed": 50, "mentioned": 30, "negative": 0}
 LABEL3 = {"top_pick": "recommended", "recommended": "recommended", "listed": "mentioned", "mentioned": "mentioned",
-          "discouraged": "discouraged"}
+          "discouraged": "negative"}     # base label (before the negative-point rule); see p2_label
+_NOSTATE = ("not stated", "none stated", "not specified", "none", "n/a", "na", "unknown", "no drawbacks stated")
+
+
+def real_drawbacks(x):
+    """Real drawback texts from an answer's q4_worst_things (list or scalar); 'not stated' variants dropped."""
+    v = (x or {}).get("q4_worst_things")
+    if v is None:
+        return []
+    vals = v if isinstance(v, list) else [v]
+    out = []
+    for t in vals:
+        t = (t if isinstance(t, str) else str(t or "")).strip()
+        if t and t.lower().strip(" .") not in _NOSTATE and not t.lower().startswith("not stated"):
+            out.append(t)
+    return out
+
+
+def p2_label(x):
+    """P2 label of one stored reading: recommended | mixed | mentioned | negative | None."""
+    base = LABEL3.get((x or {}).get("label"))
+    if base is None or base == "negative":
+        return base
+    if real_drawbacks(x):
+        return "mixed" if base == "recommended" else "negative"
+    return base
+
+
+def p2_block(subj, N, gA):
+    """P2 score per site and the per-site detail dict, from subject answers (each with r['extract'])."""
+    labs_of = {i: [(r, p2_label(r["extract"])) for r in subj[i]] for i in range(N)}
+    pts = {i: [PTS[l] for _, l in labs_of[i] if l] for i in range(N)}
+    allp = [x for v in pts.values() for x in v]
+    avg = sum(allp) / len(allp) if allp else 0
+    raw2 = {i: (((sum(v) + 3 * avg) / (len(v) + 3)) * min(1, len(v) / 15) if v else 0) for i, v in pts.items()}
+    mx2 = max(raw2.values()) or 0
+    P2 = {i: (raw2[i] / mx2 * 100 * gA[i] if mx2 else 0.0) for i in range(N)}
+    det = {}
+    for i in range(N):
+        labs = collections.Counter(l for _, l in labs_of[i] if l)
+        n = sum(labs.values())
+        quotes = [{"label": l, "quote": r["extract"].get("quote", ""), "question": r["question"], "platform": r["platform"]}
+                  for r, l in sorted(labs_of[i], key=lambda t: -t[0]["search_volume"]) if l and r["extract"].get("quote")][:6]
+        det[i] = {"n": n, "recommended": labs["recommended"], "mixed": labs["mixed"], "mentioned": labs["mentioned"],
+                  "negative": labs["negative"], "pct_recommended": (labs["recommended"] / n) if n else None, "quotes": quotes}
+    return P2, det
 PLATFORMS = {"chatgpt": ["chatgpt"], "aio": ["google_ai_overviews", "google_ai_overviews_keywords"]}
 PLATFORM_LABEL = {"chatgpt": "ChatGPT", "aio": "AI Overviews"}
 QS = [("q1_what_it_does", "single", "What it does"), ("q2_products", "list", "Products"),
@@ -132,11 +181,16 @@ class Run:
         print(f"[{datetime.utcnow():%H:%M:%S}] {txt}", flush=True)
 
     # Ahrefs with day cache + 3 retries (stop on auth/quota)
-    def ah(self, cap: str, args: dict, timeout: int = 150) -> dict:
+    def ah(self, cap: str, args: dict, timeout: int = 150, fresh: bool = False) -> dict:
+        """fresh=True: only a same-day cached response is reused. ASS_REUSE_STORED=1 (re-score mode, 16 Dec): any earlier day's
+        stored response with identical args is reused too (identical args = unchanged names/filters), so only new args hit Ahrefs."""
         h = hashlib.sha256((cap + json.dumps(args, sort_keys=True)).encode()).hexdigest()
         day = date.today().isoformat()
         with session_scope() as s:
-            hit = (s.query(AssApiCall).filter_by(args_hash=h, day=day, status="ok").order_by(AssApiCall.id.desc()).first())
+            q = s.query(AssApiCall).filter_by(args_hash=h, status="ok")
+            if fresh or not os.environ.get("ASS_REUSE_STORED"):
+                q = q.filter_by(day=day)
+            hit = q.order_by(AssApiCall.id.desc()).first()
             if hit:
                 self.cached += 1
                 return hit.response
@@ -469,7 +523,7 @@ _TAG_HEAD = ("You tag short text items taken from AI answers about a brand. Tag 
 TAG_SYS = {
     "q1_what_it_does": _TAG_HEAD + "Each item says what the brand/site is or does. Tag it with ONE product category from this fixed list: " + " | ".join(CATEGORIES) + ". Judge the TYPE of business or product (e.g. a site that sells things is an online store / retailer or the product-family category if the item names the family; a site that lets people get quotes is a quote/price comparison platform; a site that only offers an estimator is a calculator). Different kinds of offering must get different tags. Output JSON only: {\"tags\":{\"<id>\":\"<category>\"}}",
     "q2_products": _TAG_HEAD.split(" Use ONLY")[0] + " Each item is a named product, plan or tier. Output its normalized name: lowercase, without the brand's generic words like 'plan' or 'tier' where that leaves a clear name, without punctuation or version noise (\"Pro Plan\" and \"pro\" -> \"pro\"). Output JSON only: {\"tags\":{\"<id>\":\"<name>\"}}",
-    "q3_best_things": _TAG_HEAD + "Each item is a strength of the brand. Tag it with exactly one of: " + "; ".join(BEST_TAGS) + ". Examples: 'free delivery' -> delivery/shipping; 'free engraving' -> personalisation/customisation; 'solid oak frame' -> quality/materials; 'wide range of models' -> product range/selection; 'cheap prices' -> price/value; 'listed as a top option' -> trust/reputation/authenticity. Output JSON only: {\"tags\":{\"<id>\":\"<tag>\"}}",
+    "q3_best_things": _TAG_HEAD + "Each item is a strength of the brand. Tag it with exactly one of: " + "; ".join(BEST_TAGS) + ". Examples: 'free delivery' -> delivery/shipping; 'free engraving' -> personalisation/customisation; 'hallmarked sterling silver' -> quality/materials; 'wide range of lockets' -> product range/selection; 'cheap prices' -> price/value; 'listed as a top option' -> trust/reputation/authenticity. Output JSON only: {\"tags\":{\"<id>\":\"<tag>\"}}",
     "q4_worst_things": _TAG_HEAD + "Each item is a weakness of the brand. Tag it with exactly one of: " + "; ".join(WORST_TAGS) + " (use 'free plan / trial limits' for any limit of a free plan, free tier or trial). Output JSON only: {\"tags\":{\"<id>\":\"<tag>\"}}",
     "q5_ideal_customer": _TAG_HEAD + "Each item says who the brand is for. Give the audience type, exactly one of: " + "; ".join(AUDIENCES) + ". 'consumers (general)' is only for private buyers with no more specific group; use 'gift buyers' for people buying presents, 'homeowners/households' for home-related jobs/purchases, 'job seekers/students' for career/study use. If the type is 'specific profession', also give the profession as a short lowercase noun. Output JSON only: {\"tags\":{\"<id>\":{\"type\":\"<type>\",\"profession\":\"<profession or empty>\"}}}",
     "q6_pricing": _TAG_HEAD + "Each item describes the brand's pricing. Give the price model, exactly one of: " + "; ".join(PRICE_MODELS) + ". 'one-off purchase (fixed prices)' = items with listed prices that are bought once; 'price estimates/ranges only' = the answer only gives indicative ranges/estimates/market rates, not prices the brand charges; 'quote-based/custom' = prices only after requesting a quote. Ignore exact amounts. Output JSON only: {\"tags\":{\"<id>\":\"<model>\"}}",
@@ -691,6 +745,7 @@ def pillar_p4(run: Run, sites, country):
     res = run.ah("ahrefs_brand_radar.search_demand_volume_timelines_by_country", args, timeout=180)
     ents = res.get("entities") or []
     out = {}
+    cur_vol = current_volumes(run, sites, country)
     for st in sites:
         e = ents[st["idx"]] if st["idx"] < len(ents) else {}
         rows = e.get("countries") or []
@@ -704,12 +759,38 @@ def pillar_p4(run: Run, sites, country):
         now = last_complete_months(tline, 3, 0)
         ago = last_complete_months(tline, 3, 12)
         vol = now or 0.0
+        vol_tl = vol
+        cur = cur_vol.get(st["idx"])
+        if cur is not None:
+            vol = float(cur)          # 16 Dec (owner): report figure = CURRENT monthly volume of the brand-name keywords (same as the keyword export)
         trend = None
         if now is not None and ago:
             trend = max(-0.5, min(0.5, now / ago - 1))
         level = fl(vol, CEIL["P4"])
         score = level if trend is None else 0.8 * level + 0.2 * max(0, min(100, 50 + 50 * (trend / 0.5)))
-        out[st["idx"]] = {"volume": round(vol), "trend": trend, "level": level, "score": score}
+        out[st["idx"]] = {"volume": round(vol), "trend": trend, "level": level, "score": score,
+                          "volume_basis": "current" if cur is not None else "timeline_3m_avg", "timeline_3m_avg": round(vol_tl)}
+    return out
+
+
+def current_volumes(run: Run, sites, country):
+    """{idx: current monthly volume} = sum of Ahrefs' current volume of the keywords equal to a brand search name
+    (Brand Radar search_demand_results, same args as the enrich keyword export, so report figure == export sum). None if the call failed."""
+    out = {}
+    for st in sites:
+        args = {"country": country or "us", "limit": 100, "sort_by": "volume", "brands": [entity(st, "groups")]}
+        try:
+            r = run.ah("ahrefs_brand_radar.search_demand_results", args, 120, fresh=True)
+        except ConnectorError as e:
+            run.notes.append(f"P4 current volume failed for {st['name']}: {str(e)[:100]}; 3-month timeline average used")
+            out[st["idx"]] = None
+            continue
+        names = {k.strip().lower() for k in st["keywords"]}
+        tot = 0.0
+        for x in r.get("records") or []:
+            if (x.get("keyword") or "").strip().lower() in names:
+                tot += float((x.get("global_volume") if not country else x.get("volume")) or 0)
+        out[st["idx"]] = tot
     return out
 
 
@@ -935,22 +1016,7 @@ def _score(run: Run, meta, sites, country, cnote):
     P1 = {i: (min(100, sov[i] / mx * 100) * gA[i] if mx else 0.0) for i in range(N)}
 
     # ---- P2
-    pts = {i: [PTS[r["extract"]["label"]] for r in subj[i] if r["extract"].get("label") in PTS] for i in range(N)}
-    allp = [x for v in pts.values() for x in v]
-    avg = sum(allp) / len(allp) if allp else 0
-    raw2 = {i: (((sum(v) + 3 * avg) / (len(v) + 3)) * min(1, len(v) / 15) if v else 0) for i, v in pts.items()}
-    mx2 = max(raw2.values()) or 0
-    P2 = {i: (raw2[i] / mx2 * 100 * gA[i] if mx2 else 0.0) for i in range(N)}
-    p2_detail = {}
-    for i in range(N):
-        labs = collections.Counter(LABEL3[r["extract"]["label"]] for r in subj[i] if r["extract"].get("label") in LABEL3)
-        n = sum(labs.values())
-        quotes = [{"label": LABEL3[r["extract"]["label"]], "quote": r["extract"].get("quote", ""), "question": r["question"],
-                   "platform": r["platform"]} for r in sorted(subj[i], key=lambda r: -r["search_volume"])
-                  if r["extract"].get("label") in LABEL3 and r["extract"].get("quote")][:6]
-        p2_detail[i] = {"n": n, "recommended": labs["recommended"], "mentioned": labs["mentioned"],
-                        "discouraged": labs["discouraged"], "pct_recommended": (labs["recommended"] / n) if n else None,
-                        "quotes": quotes}
+    P2, p2_detail = p2_block(subj, N, gA)
 
     # ---- P3
     run.step("P3: tagging key-question answers")
