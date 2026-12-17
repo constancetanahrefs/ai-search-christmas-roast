@@ -13,6 +13,7 @@ are created on startup by `Base.metadata.create_all()` (it only creates missing 
 | `ass_imports`, `ass_mapping_profiles` | uploaded CSV / saved column mapping | CSV kept in the DB, not on disk |
 | `ass_suggestions`, `ass_verdicts` | suggested fix / pre-flight verdict | `safe`, `caveats`, `weak`, `fix` |
 | `ass_jobs` | small background job (country detection, custom-prompt setup) | polled by the UI |
+| `ass_check_runs`, `ass_check_probes` | cleanup checks: last run per submission; per-brand probe cache (7 days) | traffic by country, name volume, AI counts, LLM precision |
 | `ass_custom_prompts` | custom-prompt Brand Radar report per submission | report id, country, prompts, answer counts, when each platform was turned off |
 
 **Scoring (one snapshot = one scoring run)**

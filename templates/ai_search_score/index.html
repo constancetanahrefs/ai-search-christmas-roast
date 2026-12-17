@@ -5,6 +5,7 @@
 {% set BP = 'inline-flex items-center gap-1 rounded-button px-3 py-1.5 text-secondary font-medium bg-accent hover:bg-accent-hover text-on-accent' %}
 <div class="flex flex-wrap items-center gap-2 mb-3">
   <h1 class="text-lg font-semibold mr-auto">AI Search Score <span class="text-subtle font-normal">· Submission queue</span></h1>
+  {% if portal_url %}<a href="{{ portal_url }}" target="_blank" rel="noopener" class="{{ BP }}" title="Public report portal (new tab). Password = website with dots as dashes.">Public portal ↗</a>{% endif %}
   <a href="{{ url_for('ai_search_score.scores_list') }}" class="{{ B }}" title="Scoring runs and the brand's score per submission.">Scores</a>
   <a href="{{ url_for('ai_search_score.cleanup_log') }}" class="{{ B }}" title="Every suggested fix and what was done with it, for the slides.">Cleanup log</a>
   <a href="{{ url_for('ai_search_score.import_page') }}" class="{{ B }}">Import CSV</a>
@@ -42,15 +43,20 @@
   {% endfor %}
 </div>
 
+<div class="flex flex-wrap items-center gap-2 mb-2 text-caption">
+  <button type="button" id="ck-bulk" class="{{ B }}" disabled title="Runs the cleanup checks (squashed names, name precision, competitor strength, country fit) for the ticked submissions. Brands checked in the last 7 days are cached. New submissions are checked automatically after import.">Run checks for selected</button>
+  <span id="ck-bulk-msg" class="text-subtle">Tick submissions to run the cleanup checks (about 4 Ahrefs calls per brand, cached for 7 days).</span>
+</div>
 <div class="rounded-md border border-subtle bg-surface-1 overflow-x-auto">
 <table class="w-full text-secondary" style="min-width:720px">
   <thead class="bg-surface-2 text-caption text-subtle text-left">
-    <tr><th class="px-3 py-2">Received</th><th class="px-3 py-2">Brand / main domain</th><th class="px-3 py-2">Comp.</th>
+    <tr><th class="px-3 py-2"><input type="checkbox" id="ck-all" title="Select all shown"></th><th class="px-3 py-2">Received</th><th class="px-3 py-2">Brand / main domain</th><th class="px-3 py-2">Comp.</th>
         <th class="px-3 py-2">Portal password</th><th class="px-3 py-2">Status &amp; flags</th><th class="px-3 py-2"></th></tr>
   </thead>
   <tbody class="divide-y divide-subtle">
   {% for r in rows %}{% set s = r.s %}
   <tr class="hover:bg-surface-2/50">
+    <td class="px-3 py-2"><input type="checkbox" class="ck-row" value="{{ s.id }}"></td>
     <td class="px-3 py-2 whitespace-nowrap text-subtle">{{ r.when }}</td>
     <td class="px-3 py-2"><a href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}" class="font-medium text-link hover:underline">{{ s.brand_name or '(no name)' }}</a>
       <div class="text-caption text-subtle">{{ s.domain or '—' }}{% if s.path_note %}<span class="text-muted">{{ s.path_note }}</span>{% endif %}</div>
@@ -67,7 +73,7 @@
     <td class="px-3 py-2 whitespace-nowrap"><a href="{{ url_for('ai_search_score.cleanup', sid=s.id) }}" class="{{ B }}">{{ 'Open' if s.status == 'ready' else 'Clean up' }}</a>{% if r.has_report %} <a href="{{ url_for('ai_search_score.report_overview', sid=s.id) }}" class="{{ B }}">Report</a>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="6" class="px-3 py-8 text-center text-subtle">No submissions{% if q or status or flag %} match these filters{% endif %}. Import a CSV or add one manually.</td></tr>
+  <tr><td colspan="7" class="px-3 py-8 text-center text-subtle">No submissions{% if q or status or flag %} match these filters{% endif %}. Import a CSV or add one manually.</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -100,6 +106,26 @@ async function jfetch(url, opts) {
   if (!r.ok) throw new Error(j.error ? (j.details ? JSON.stringify(j.details) : j.error) : 'HTTP ' + r.status);
   return j;
 }
+const ckSel = () => [...document.querySelectorAll('.ck-row:checked')].map(x => x.value);
+async function ckUpdate() {
+  const ids = ckSel(), b = document.getElementById('ck-bulk'), m = document.getElementById('ck-bulk-msg');
+  b.disabled = !ids.length;
+  if (!ids.length) { m.textContent = 'Tick submissions to run the cleanup checks (about 4 Ahrefs calls per brand, cached for 7 days).'; return; }
+  m.textContent = ids.length + ' selected…';
+  try { const e = await jfetch("{{ url_for('ai_search_score.checks_estimate') }}?ids=" + ids.join(',')); m.textContent = `${ids.length} selected: ~${e.calls} Ahrefs calls (uncached brands only) + ~$${e.llm} LLM.`; } catch (err) { m.textContent = ids.length + ' selected'; }
+}
+document.addEventListener('change', e => {
+  if (e.target.id === 'ck-all') document.querySelectorAll('.ck-row').forEach(x => x.checked = e.target.checked);
+  if (e.target.id === 'ck-all' || e.target.classList.contains('ck-row')) ckUpdate();
+});
+document.getElementById('ck-bulk').onclick = async () => {
+  const ids = ckSel(); if (!ids.length) return;
+  if (!confirm('Run the cleanup checks for ' + ids.length + ' submission(s)? ' + document.getElementById('ck-bulk-msg').textContent)) return;
+  const b = document.getElementById('ck-bulk'); b.disabled = true;
+  try { const j = await jfetch("{{ url_for('ai_search_score.run_checks_bulk') }}", {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids: ids.map(Number)})});
+    document.getElementById('ck-bulk-msg').textContent = `Started for ${j.n} submission(s). They run one after another in the background; open each to see the suggestions.`; }
+  catch (e) { document.getElementById('ck-bulk-msg').textContent = e.message; b.disabled = false; }
+};
 const modal = document.getElementById('add-modal');
 document.getElementById('add-btn').onclick = () => { modal.classList.remove('hidden'); modal.classList.add('flex'); document.getElementById('a-url').focus(); };
 document.getElementById('a-cancel').onclick = () => { modal.classList.add('hidden'); modal.classList.remove('flex'); };

@@ -24,9 +24,19 @@ the constants in the code. If you change one, add a dated line here saying what 
 - **No reviewer force-include.** A report under the minimum is flagged and the batch moves on.
 - **Absolute log scales** (fixed ceilings) for P4 (1M searches), P6 (10M visits), P7 (web 1M, Reddit 100k, YouTube
   1k), so the same number means the same score in every report.
-- **P2 labels:** Recommended 100 / Mentioned 30 / Discouraged 0. "Popular / widely used / trusted" counts as
-  Recommended. Discouraged needs the answer to steer the reader away (a second check confirms it). Brand Radar
-  sentiment is shown as context, not blended into P2.
+- **P2 labels (17 Dec):** Recommended 100 / **Mixed 50** / Mentioned 30 / **Negative 0** ("Discouraged" was renamed
+  Negative). "Popular / widely used / trusted" counts as Recommended. The rule is deterministic from the stored
+  reading: an answer that would be Recommended but names any negative point (the "worst things" reading is not
+  "not stated"; pricing and plan limits count) is **Mixed**; a Mentioned/Listed answer with a negative point, or an
+  explicit steer-away, is **Negative**. Brand Radar sentiment is shown as context, not blended into P2.
+- **P2 and P7 charts show raw counts** (stacked bars on one shared scale, no percentages). A "Mentions drawbacks"
+  layer lists the negative points per brand and platform with example quotes. Scores are unchanged by the charts.
+- **P4 uses the current monthly volume** of the brand-name keywords (Brand Radar search demand results), fixed log
+  scale 1M = 100, 20% trend. It was the 3-month timeline average.
+- **P5 from a partial crawl:** if a Site Audit crawl stopped early, P5 is scored from what was collected and the P5
+  page carries a "partial crawl" caveat (missing is not zero).
+- **P7 domain fallback:** when a name only matches unrelated items (every source ≥10 judged items under 10%
+  precision), the sample and count switch to the domain string, judged the same way, and the report says so.
 - **P2 and P1 small-sample damping:** × min(1, subject answers ÷ 15).
 - **P3:** six key questions (what it does, products, best things, worst things, who it's for, pricing); per
   platform; plain average of question agreement; custom-prompt answers are NOT scored (shown in drift only).
@@ -51,6 +61,25 @@ the constants in the code. If you change one, add a dated line here saying what 
 - **Thin brands:** if a brand has too few AI answers, run **custom prompts** (5 prompts about the brand,
   ChatGPT + AI Overviews, daily) and turn polling off as soon as each platform has answers.
 - **Display rights:** AI-answer excerpts, cited URLs and Ahrefs numbers may be shown in public reports and exports.
+
+## Cleanup-stage checks (17 Dec)
+Four checks run at cleanup and write **suggestions** into the existing accept / dismiss list. They are
+informational: they never block "Ready" and never touch scoring. They run automatically for new submissions after
+import (`AUTO_CHECKS=0` turns that off), per submission with "Run checks", and in bulk for ticked rows. Existing
+submissions are not backfilled (Ahrefs cost). Results are cached per brand for 7 days.
+1. **Squashed names** (no Ahrefs): a name with no space that is the domain stem ("Judithstoop") is proposed as the
+   properly spaced name, from the site's own title text when it can be fetched, else from the domain words (LLM).
+2. **Name precision** (4 Ahrefs calls per brand): AI-answer count (ChatGPT + AI Overviews, report country or
+   worldwide), Keywords Explorer volume of the name, ~10 sample answers judged by an LLM ("about the brand at this
+   domain?"). Too broad = precision <85% (≥4 judged) or a generic name with ≥1,000 answers: suggests a contextualised
+   name + category ("Ra" → "Resident Advisor"). Too narrow = 0 answers while the domain has ≥300 organic visits.
+   If the report country has no AI answers, the same count is taken worldwide (+2 calls) so a thin country is not read
+   as a bad name.
+3. **Competitor strength** (reuses 2): a competitor under 100 visits, 30 name searches and 5 AI answers is near zero;
+   if every competitor is, the set is flagged "will likely produce an empty report".
+4. **Country fit** (reuses 2 + top traffic country): flags a country report where at least half of the brands (≥2)
+   get most of their traffic from another country, and a country with no AI answers at all; the suggestion sets the
+   country or Worldwide. A Worldwide report is only flagged when ≥2 brands are ≥70% from one country (low severity).
 
 ## Access
 - Public reports are behind a **portal**: one password field; the password is the submitted website with dots

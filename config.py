@@ -23,3 +23,10 @@ LLM_BUDGET_USD = float(os.environ.get("LLM_BUDGET_USD", "3.0"))  # DECIDED: hard
 
 # Optional country map {domain: iso2} from a pre-flight pass; used only when a submission has no country.
 PREFLIGHT_COUNTRY_FILE = os.environ.get("PREFLIGHT_COUNTRY_FILE", str(DATA_DIR / "preflight_country.json"))
+
+# Public report portal (optional). When set, the queue and report pages show a "Public portal" link. Empty = no link.
+PORTAL_URL = os.environ.get("PORTAL_URL", "")
+
+# Cleanup-stage checks (mashed names, name precision, competitor strength, country fit) run automatically for new
+# submissions after import. Each brand costs about 4 Ahrefs calls (cached 7 days). Set AUTO_CHECKS=0 to run them by hand only.
+AUTO_CHECKS = os.environ.get("AUTO_CHECKS", "1") != "0"

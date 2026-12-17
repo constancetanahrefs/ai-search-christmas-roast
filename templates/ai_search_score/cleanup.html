@@ -26,6 +26,17 @@
   <div id="cp-body" class="text-caption mt-1.5 space-y-0.5"></div>
 </section>
 {% endif %}
+{# ---- cleanup checks (17 Dec) ---- #}
+<section id="ck-sec" class="rounded-md border border-subtle bg-surface-1 p-3 mb-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="font-semibold">Cleanup checks</div>
+    <span id="ck-pill" class="rounded-full px-2 py-0.5 text-caption border border-control text-subtle"></span>
+    <span class="text-caption text-muted" title="Informational: these checks write suggested fixes below. They never block Ready and never change scoring. Squashed names (no Ahrefs), name precision (AI answers, branded volume, LLM judge), competitor strength, country fit.">What this checks ⓘ</span>
+    <button type="button" id="ck-run" class="{{ B }} ml-auto" title="Re-runs the four checks. Results are cached for 7 days per brand, so only new brands cost Ahrefs calls.">Run checks</button>
+  </div>
+  <div class="text-caption text-subtle mt-1" id="ck-est"></div>
+  <div id="ck-body" class="mt-2 overflow-x-auto"></div>
+</section>
 {% if sugs %}
 <section id="sug-sec" class="rounded-md border border-subtle bg-surface-1 p-3 mb-3">
   <div class="flex flex-wrap items-center gap-2">
@@ -188,10 +199,10 @@ async function doSave(ready, confirm) {
     const j = await jfetch(URLS.save, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload(ready, confirm))});
     if (j.needs_confirm) { if (window.confirm(j.warning)) return doSave(ready, true); say([j.warning + ' (not marked ready)'], 'warn'); return; }
     if (!j.ok) { say(j.errors, 'err'); return; }
-    comps = j.s.competitors.map(c => ({...c})); drawComps();
+    comps = j.s.competitors.map(c => ({...c})); drawComps(); if (j.sugs) { SUGS = j.sugs; drawSugs(); }
     $('pw').textContent = j.portal_password || '—'; $('h-brand').textContent = j.s.brand_name || j.s.domain;
     $('status-pill').textContent = j.status[0].toUpperCase() + j.status.slice(1);
-    say([ready ? 'Marked ready.' : 'Saved.'].concat(j.warnings || []), (j.warnings || []).length ? 'warn' : 'ok');
+    say([(ready ? 'Marked ready.' : 'Saved.') + (j.resolved_suggestions ? ` ${j.resolved_suggestions} suggestion(s) marked resolved.` : '')].concat(j.warnings || []), (j.warnings || []).length ? 'warn' : 'ok');
   } catch (e) { say([e.message], 'err'); }
 }
 $('save').onclick = () => doSave(false); $('ready').onclick = () => doSave(true);
@@ -263,6 +274,45 @@ document.addEventListener('click', async e => {
   } catch (err) { say([err.message], 'err'); b.disabled = false; }
 }, true);
 drawSugs();
+
+const CK = {{ checks|tojson }}, CK_EST = {{ check_est|tojson }};
+const CK_URL = "{{ url_for('ai_search_score.run_checks_one', sid=s.id) }}", CK_STATUS = "{{ url_for('ai_search_score.checks_status', sid=s.id) }}";
+const CCN = {{ countries|tojson }};
+const cn = c => c ? (CCN[c] || c.toUpperCase()) : '';
+function drawCK() {
+  const pill = $('ck-pill'), body = $('ck-body');
+  const est = CK_EST.fresh ? `This run: ~${CK_EST.calls} Ahrefs calls (${CK_EST.fresh} of ${CK_EST.brands} brands not cached, 4 calls each, up to ${CK_EST.max_calls} if a country has no AI answers) + ~$${CK_EST.llm} LLM.` : `All ${CK_EST.brands} brands are cached (7 days): a re-run costs no Ahrefs calls.`;
+  $('ck-est').textContent = est;
+  if (!CK) { pill.textContent = 'Not run'; body.innerHTML = '<div class="text-caption text-subtle">No checks yet. Run them to see squashed names, name precision, competitor strength and country fit.</div>'; return; }
+  const cls = {running: 'border-feedback-warning text-feedback-warning', done: 'border-feedback-success text-feedback-success', error: 'border-feedback-error text-feedback-error'};
+  pill.textContent = CK.status === 'done' ? `Done ${CK.finished}` : CK.status === 'running' ? 'Running…' : 'Error';
+  pill.className = 'rounded-full px-2 py-0.5 text-caption border ' + (cls[CK.status] || '');
+  if (CK.status === 'error') { body.innerHTML = `<div class="text-caption text-feedback-error">${esc(CK.error)}</div>`; return; }
+  if (CK.status === 'running') { body.innerHTML = '<div class="text-caption text-subtle">Checking… this takes about a minute. The page updates itself.</div>'; return; }
+  const d = CK.data || {}, rows = d.sites || [];
+  const n = v => v === null || v === undefined ? '–' : Number(v).toLocaleString();
+  body.innerHTML = `<table class="w-full text-caption" style="min-width:640px"><thead class="text-subtle text-left"><tr>
+    <th class="py-1 pr-2">Brand</th><th class="pr-2" title="Organic visits a month (Site Explorer)">Visits</th><th class="pr-2" title="Country with the most organic traffic, and its share">Top country</th>
+    <th class="pr-2" title="Keywords Explorer volume of the name(s), in the report country or worldwide">Name searches</th><th class="pr-2" title="AI answers naming the name: ChatGPT / AI Overviews">AI answers</th>
+    <th class="pr-2" title="Share of ~10 sampled answers that are really about this site (LLM judge)">Precision</th></tr></thead><tbody>` +
+    rows.map(r => `<tr class="border-t border-subtle"><td class="py-1 pr-2"><b>${esc(r.name)}</b>${r.role === 'brand' ? ' <span class="text-muted">(main)</span>' : ''}<div class="text-muted">${esc(r.domain)}</div></td>
+      <td class="pr-2">${n(r.traffic)}</td><td class="pr-2">${r.top_country ? esc(cn(r.top_country)) + ' ' + r.top_share + '%' : '–'}</td><td class="pr-2">${n(r.branded_volume)}</td>
+      <td class="pr-2">${r.ai ? n(r.ai.chatgpt) + ' / ' + n(r.ai.aio) : '–'}${r.ai_ww ? `<div class="text-muted">worldwide ${n(r.ai_ww.chatgpt)} / ${n(r.ai_ww.aio)}</div>` : ''}</td><td class="pr-2">${r.precision === undefined ? '–' : Math.round(r.precision * 100) + '% (' + r.about + '/' + r.judged + ')'}${r.generic ? ' <span class="text-feedback-warning">generic</span>' : ''}</td></tr>`).join('') +
+    `</tbody></table><div class="text-micro text-muted mt-1">Country: ${d.worldwide ? 'Worldwide' : esc(cn(d.country) || 'not set')} · ${CK.calls} Ahrefs calls, ${CK.cached} served from cache · LLM $${CK.llm_cost} · ${CK.trigger}${(d.notes || []).length ? ' · notes: ' + esc(d.notes.join(' | ')) : ''}</div>`;
+}
+async function ckPoll() {
+  for (let i = 0; i < 240; i++) {
+    await new Promise(r => setTimeout(r, 3000));
+    const j = await jfetch(CK_STATUS);
+    if (j.run && j.run.status !== 'running') { location.reload(); return; }
+  }
+}
+$('ck-run').onclick = async () => {
+  const b = $('ck-run'); b.disabled = true; b.textContent = 'Starting…';
+  try { await jfetch(CK_URL, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}); CK.status = 'running'; drawCK(); b.textContent = 'Running…'; ckPoll(); }
+  catch (e) { say([e.message], 'err'); b.disabled = false; b.textContent = 'Run checks'; }
+};
+drawCK(); if (CK && CK.status === 'running') { $('ck-run').disabled = true; $('ck-run').textContent = 'Running…'; ckPoll(); }
 
 const CP = {{ cp|tojson }};
 const CPC = {running: 'border-feedback-warning text-feedback-warning', chatgpt_done: 'border-feedback-warning text-feedback-warning', creating: 'border-feedback-warning text-feedback-warning', done: 'border-feedback-success text-feedback-success', no_aio: 'border-control text-subtle', error: 'border-feedback-error text-feedback-error'};

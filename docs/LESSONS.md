@@ -56,6 +56,20 @@ A two-word brand searched as its one-word domain ("Acmegenius" instead of "Acme 
 instead of hundreds. Domains are not brand names. Cleanup must turn `acmegenius.com` into "Acme Genius",
 and keep `&` spellings ("Smith & Jones").
 
+### A7b. Squashed names, thin countries and country fit (17 Dec)
+- **Mashed names**: names that are just the domain stem with no spaces ("Judithstoop", "Emesweddings") are common
+  in imported data, and a person's name searched as one word finds almost nothing. Detect "no space + equals or
+  contains the domain stem" and propose the spaced form from the site's title / og:site_name; one click accepts it.
+  Don't flag a name that is genuinely one word: only propose when the spaced form differs.
+- **Zero in the report country does not mean a bad name.** A small country (Serbia) can have 0 AI answers for every
+  brand while the same names have thousands worldwide (often about something else: "Ra" is a sun god, not a
+  club-music site). Count in the country first, then worldwide, and judge the sample answers on the worldwide set.
+- **Country fit**: the report country should be where the brands' traffic is. Compare each brand's top
+  organic-traffic country with the report country; if most are elsewhere, suggest that country or Worldwide.
+  Use one probe per brand (traffic by country, name volume, AI counts) for all four checks so cost stays ~4 calls.
+- The public API v3 returns at most `limit` rows and reports that as the total: when a sample call comes back
+  full, make a separate `limit=0` count call.
+
 ### A8. Entity order in multi-entity responses is NOT your input order
 Brand Radar `topics_results` returned `mentions_by_entity` in its own order; shares were
 attributed to the wrong brands for a day. **Rule:** match entities by name/URL, never by index,
@@ -155,6 +169,17 @@ underneath changed, or comparing a real result against an empty one ("lost every
 Check both sides use the same scope, country, index and window.
 
 ---
+
+### B9. "Mixed" answers: a recommendation with a caveat is not a clean recommendation
+Reading "Recommended" labels showed many answers that recommend a brand and in the same breath name a drawback
+(price, plan limits). Counting them as full recommendations flattered the leader and hid the complaint. P2 now has
+Mixed (50): recommended + any real negative point in the stored "worst things" reading, decided in code
+(`p2_label`), so a re-label needs no new LLM calls. "Discouraged" became Negative everywhere (chart, counts,
+quotes, tooltips, CSV).
+
+### B10. A pillar can be absent because the data was cut off, not because the brand is bad
+A Site Audit crawl that stopped at its credit limit had no P5. Score from what was collected, say "partial crawl"
+on the page, and never put a zero in for it.
 
 ## C. Code structure and operations
 

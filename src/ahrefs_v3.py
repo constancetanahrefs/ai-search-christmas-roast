@@ -426,6 +426,15 @@ def metrics_by_country(a: dict) -> dict:
                         for x in r.get("metrics") or []]}
 
 
+def keywords_overview(a: dict) -> dict:
+    """ahrefs_keywords_explorer.keywords_overview -> GET /keywords-explorer/overview (volume in `country`, global_volume).
+    Used by the cleanup name check (branded volume of the brand name)."""
+    r = _get("/keywords-explorer/overview", select="keyword,volume,global_volume", keywords=",".join((a.get("keywords") or [])[:10]),
+             country=a.get("country") or "us")
+    return {"records": [{"keyword": x.get("keyword"), "country": a.get("country") or "us", "volume": x.get("volume"),
+                         "global_volume": x.get("global_volume")} for x in r.get("keywords") or []]}
+
+
 # --------------------------------------------------------------------------- dispatch
 MAP = {
     "ahrefs_brand_radar.ai_responses_results": ai_responses_results,
@@ -448,6 +457,7 @@ MAP = {
     "ahrefs_site_explorer.traffic_breakdown": traffic_breakdown,
     "ahrefs_site_explorer.traffic_summary": traffic_summary,
     "ahrefs_site_explorer.metrics_by_country": metrics_by_country,
+    "ahrefs_keywords_explorer.keywords_overview": keywords_overview,
 }
 
 

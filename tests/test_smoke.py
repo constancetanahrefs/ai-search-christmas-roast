@@ -48,3 +48,28 @@ def test_v3_translation_shapes():
     assert w == {"and": [{"field": "response", "is": ["iphrase_match", "acme"]}, {"field": "response", "is": ["iphrase_match", "crm"]}]}
     assert v._where({"location": "content", "op": "not_contains_phrase", "terms": ["x"]}) == \
         {"not": {"field": "response", "is": ["iphrase_match", "x"]}}
+
+
+def test_cleanup_checks_pure_logic():
+    """The four cleanup checks' decision logic on fake probes (no network)."""
+    from applications import _ai_search_score_checks as ck
+    assert ck.stem_of("www.judithstoop.com") == "judithstoop" and ck.stem_of("shop.example.co.uk") == "example"
+    assert ck.squash("Judith Stoop") == "judithstoop"
+    meta = {"country": "us", "worldwide": False}
+    sites = [{"role": "brand", "name": "Acme", "domain": "acme.com", "keywords": ["Acme"]},
+             {"role": "competitor", "name": "Ra", "domain": "ra.co", "keywords": ["Ra"]},
+             {"role": "competitor", "name": "Tiny", "domain": "tiny.io", "keywords": ["Tiny"]}]
+    probes = [
+        {"traffic": 5000, "top_country": "de", "top_share": 90, "branded_volume": 900, "ai_total": 120, "ai": {}, "precision": 0.95, "judged": 10, "about": 9},
+        {"traffic": 500000, "top_country": "de", "top_share": 60, "branded_volume": 1000, "ai_total": 9000, "ai": {"chatgpt": 4000, "aio": 5000},
+         "precision": 0.1, "judged": 10, "about": 1, "generic": True, "proposed_name": "Resident Advisor", "category": "music"},
+        {"traffic": 10, "top_country": "de", "top_share": 80, "branded_volume": 0, "ai_total": 0, "ai": {}},
+    ]
+    sugs = {g["key"]: g for g in ck.analyse(meta, sites, probes, [])}
+    assert sugs["broad:ra.co"]["action"]["type"] == "rename_competitor" and sugs["broad:ra.co"]["action"]["name"] == "Resident Advisor"
+    assert "strength:tiny.io" in sugs and sugs["strength:tiny.io"]["severity"] == "low"
+    assert sugs["country:fit"]["action"] == {"type": "set_country", "country": "de", "label": "Set country to Germany"}
+    # all competitors near zero -> the set-level warning
+    probes[1].update(traffic=0, branded_volume=0, ai_total=0, precision=None, generic=False)
+    keys = {g["key"] for g in ck.analyse(meta, sites, probes, [])}
+    assert "strength:set" in keys

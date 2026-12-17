@@ -7,7 +7,7 @@ seven pillars:
 | | Pillar | Weight | Data |
 |---|---|---|---|
 | P1 | Share of voice in AI answers | 25% | Ahrefs Brand Radar (ChatGPT, Google AI Overviews) |
-| P2 | Actually recommended | 20% | AI answers read by an LLM: Recommended / Mentioned / Discouraged |
+| P2 | Actually recommended | 20% | AI answers read by an LLM: Recommended / Mixed / Mentioned / Negative |
 | P3 | Consistency of what AI says | 15% | LLM pulls out 6 facts per answer and measures agreement |
 | P4 | Branded search demand + trend | 10% | Brand Radar search demand / Keywords Explorer |
 | P5 | Technical readiness (brand only) | 10% | Ahrefs Site Audit health + AI Discoverability |
@@ -82,6 +82,7 @@ applications/
   _ai_search_score_enrich.py    report extras after scoring
   _ai_search_score_p7sample.py  P7 "is this really the brand?" precision
   _ai_search_score_cprompts.py  Brand Radar custom prompts
+  _ai_search_score_checks.py    cleanup checks: squashed names, name precision, competitor strength, country fit
   _ai_search_score_report.py    report data layer (reads stored data only)
   _ai_search_score_pages.py / _render.py / _extras_ui.py / _rawx.py   report HTML
   _ai_search_score_tooltips.py  "how this is calculated" texts (keep in sync with formulas)

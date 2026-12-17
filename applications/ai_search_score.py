@@ -16,6 +16,7 @@ from applications._ai_search_score_countries import COUNTRIES
 from applications._ai_search_score_models import (AssCompetitor, AssImport, AssJob, AssMappingProfile,
                                      AssSubmission, AssSuggestion, AssVerdict, AssCustomPrompts)
 from applications import _ai_search_score_cprompts as cp
+from applications import _ai_search_score_checks as ck
 from applications import _ai_search_score_scoring as sc
 from applications._ai_search_score_parse import (automap, brand_from_domain, build_rows, extract_competitors,
                                     parse_rows, portal_password, read_table, split_url, is_valid_domain)
@@ -23,6 +24,11 @@ from applications._ai_search_score_schemas import CommitReq, ParseReq, Submissio
 
 NAME = "AI Search Score"
 blueprint = Blueprint("ai_search_score", __name__)
+
+
+@blueprint.app_context_processor
+def _portal_ctx():
+    return {"portal_url": config.PORTAL_URL}
 
 import config  # noqa: E402
 from src.connectors import invoke as _invoke, ConnectorError  # noqa: E402
@@ -35,7 +41,8 @@ CP_FILTER = {"none": "Not run", "running": "Running", "done": "Done", "no_aio": 
 STATUS_LABEL = {"new": "New", "cleaned": "Cleaned", "ready": "Ready"}
 VERDICT = {"safe": "Safe to run", "caveats": "Run with caveats", "weak": "Expect weak report", "fix": "Fix input first"}
 KIND_LABEL = {"domain": "Main site", "competitor": "Competitor", "country": "Country", "ambiguity": "Ambiguous name",
-              "name": "Brand name", "ai_answers": "AI answers", "size": "Competitor size", "path": "URL path"}
+              "name": "Brand name", "ai_answers": "AI answers", "size": "Competitor size", "path": "URL path",
+              "mashed": "Squashed name", "strength": "Competitor strength"}
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -159,6 +166,8 @@ def create_submission():
                                                is_alternative=i >= MAX_COMP))
     db_session.add(s)
     db_session.commit()
+    if s.brand_name and s.domain:
+        _auto_checks([s.id])
     return jsonify({"id": s.id, "url": url_for("ai_search_score.cleanup", sid=s.id)}), 201
 
 
@@ -182,7 +191,8 @@ def cleanup(sid):
     return render_template("ai_search_score/cleanup.html", name=NAME, s=_ser(s, True), flags=_flags(s, dups),
                            others=others, countries=COUNTRIES, ahrefs_ok=True, sugs=_sugs(sid),
                            verdict=(db_session.get(AssVerdict, sid).verdict if db_session.get(AssVerdict, sid) else ""),
-                           vlabels=VERDICT, cp=_cp_ser(sid), cp_label=CP_LABEL)
+                           vlabels=VERDICT, cp=_cp_ser(sid), cp_label=CP_LABEL,
+                           checks=ck.last_run(sid), check_est=ck.estimate(sid))
 
 
 def _cp_ser(sid):
@@ -235,6 +245,14 @@ def suggestion_op(gid, op):
             s.worldwide = False
         elif t == "set_worldwide":
             s.worldwide = True
+        elif t == "rename_competitor":
+            for c in s.competitors:
+                if c.domain == a["domain"]:
+                    c.name = a["name"]
+                    c.search_names = _clean_names(a.get("search_names") or [a["name"]])
+                    if a.get("category"):
+                        c.category = a["category"]
+                    c.ambiguous = False
         elif t == "set_names":
             s.brand_name = a.get("brand_name") or s.brand_name
             s.search_names = _clean_names(a.get("search_names") or [])
@@ -341,6 +359,44 @@ def _validate_site(name, domain, label):
     return errs
 
 
+def _name_state(s):
+    """Snapshot of what the name/domain/country/competitor suggestions look at, to detect a manual fix on Save."""
+    return {"main": (s.brand_name, tuple(s.search_names or []), bool(s.ambiguous), s.category or "", s.domain, s.country, bool(s.worldwide)),
+            "comps": {c.domain: (c.name, tuple(c.search_names or []), bool(c.ambiguous), c.category or "") for c in s.competitors}}
+
+
+def _resolve_after_manual_save(s, before):
+    """16 Dec: a manual edit + Save that changes the entity a suggestion is about marks that suggestion applied
+    (resolved_by '<user> (manual edit + Save)'). Before this, Save persisted the edit but left the suggestion open."""
+    after = _name_state(s)
+    n = 0
+    who = (_who() or "someone") + " (manual edit + Save)"
+    for g in db_session.query(AssSuggestion).filter_by(submission_id=s.id, status="open").all():
+        a = g.action or {}
+        t = a.get("type")
+        hit = False
+        if t == "set_names":
+            hit = after["main"][:4] != before["main"][:4]
+        elif t == "set_domain":
+            hit = after["main"][4] != before["main"][4]
+        elif t == "set_country":
+            hit = after["main"][5:] != before["main"][5:]
+        elif t == "set_worldwide":
+            hit = after["main"][6] and not before["main"][6]
+        elif t == "rename_competitor":
+            d = a.get("domain")
+            hit = d in before["comps"] and after["comps"].get(d) != before["comps"].get(d)
+        elif t == "remove_competitor":
+            hit = a.get("domain") in before["comps"] and a.get("domain") not in after["comps"]
+        elif t == "todo" and a.get("competitor_domain"):
+            d = a["competitor_domain"]
+            hit = d in before["comps"] and after["comps"].get(d) != before["comps"].get(d)
+        if hit:
+            g.status, g.resolved_at, g.resolved_by = "applied", datetime.utcnow(), who
+            n += 1
+    return n
+
+
 @blueprint.route("/api/s/<int:sid>", methods=["POST"])
 def save(sid):
     s = db_session.get(AssSubmission, sid) or abort(404)
@@ -381,6 +437,7 @@ def save(sid):
         errs.append("Main site: the domain could not be read")
     if errs:
         return jsonify({"ok": False, "errors": errs}), 200
+    before_state = _name_state(s)
     s.brand_name = b.brand_name.strip()
     if b.domain.strip():
         s.domain = main_domain
@@ -404,6 +461,7 @@ def save(sid):
             category=c.category.strip(), source=c.source, raw_fragment=c.raw_fragment,
             is_alternative=c.is_alternative))
         pos += 1
+    resolved_n = _resolve_after_manual_save(s, before_state)
     switch_why = ""
     if b.mark_ready:
         s.status = "ready"
@@ -423,8 +481,55 @@ def save(sid):
     active_n = len([c for c, _ in active])
     if 0 < active_n < 3:
         warns.append(f"Only {active_n} competitor(s); 3 to 5 recommended")
-    return jsonify({"ok": True, "status": s.status, "warnings": warns, "s": _ser(s),
+    return jsonify({"ok": True, "status": s.status, "warnings": warns, "s": _ser(s), "sugs": _sugs(s.id), "resolved_suggestions": resolved_n,
                     "portal_password": portal_password(s.domain)})
+
+
+# ---------- cleanup checks (17 Dec): mashed names, name precision, competitor strength, country fit -----------
+@blueprint.route("/api/s/<int:sid>/checks", methods=["POST"])
+def run_checks_one(sid):
+    db_session.get(AssSubmission, sid) or abort(404)
+    force = bool((request.get_json(silent=True) or {}).get("force"))
+    return jsonify({"job_ids": ck.enqueue([sid], "manual", force), "estimate": ck.estimate(sid)})
+
+
+@blueprint.route("/api/checks/bulk", methods=["POST"])
+def run_checks_bulk():
+    ids = [int(x) for x in ((request.get_json(silent=True) or {}).get("ids") or []) if str(x).isdigit()][:60]
+    ids = [i for (i,) in db_session.query(AssSubmission.id).filter(AssSubmission.id.in_(ids)).all()] if ids else []
+    if not ids:
+        return jsonify({"error": "No submissions selected"}), 400
+    est = {"calls": 0, "llm": 0.0}
+    for i in ids:
+        e = ck.estimate(i)
+        est["calls"] += e["calls"]
+        est["llm"] = round(est["llm"] + e["llm"], 3)
+    return jsonify({"job_ids": ck.enqueue(ids, "bulk"), "estimate": est, "n": len(ids)})
+
+
+@blueprint.route("/api/checks/estimate")
+def checks_estimate():
+    ids = [int(x) for x in (request.args.get("ids") or "").split(",") if x.isdigit()][:60]
+    calls, llm = 0, 0.0
+    for i in ids:
+        e = ck.estimate(i)
+        calls += e["calls"]
+        llm += e["llm"]
+    return jsonify({"n": len(ids), "calls": calls, "llm": round(llm, 3)})
+
+
+@blueprint.route("/api/s/<int:sid>/checks/status")
+def checks_status(sid):
+    return jsonify({"run": ck.last_run(sid), "sugs": _sugs(sid)})
+
+
+def _auto_checks(sids: list[int]):
+    if not config.AUTO_CHECKS:   # AUTO_CHECKS=0 in tests / when you don't want Ahrefs spend on import
+        return
+    try:
+        ck.enqueue(sids, "auto after import")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------- country detection (background job) ------------------------------
@@ -462,7 +567,7 @@ def detect(sid):
 @blueprint.route("/api/job/<int:jid>")
 def job(jid):
     j = db_session.get(AssJob, jid) or abort(404)
-    if j.status == "running" and datetime.utcnow() - j.created_at > timedelta(minutes=4):
+    if j.status == "running" and datetime.utcnow() - j.created_at > timedelta(minutes=30 if j.kind == "checks" else 4):
         j.status, j.error = "error", "Timed out (the app restarted or the call hung)"
         if j.kind == "custom_prompts":
             r = db_session.query(AssCustomPrompts).filter_by(submission_id=j.submission_id).first()
@@ -577,6 +682,7 @@ def import_commit(iid):
     rows = {r["row_no"]: r for r in _parse_import(imp)}
     inc = set(b.include_rows)
     added = 0
+    new_ids = []
     for n in sorted(inc):
         r = rows.get(n)
         if not r:
@@ -593,9 +699,11 @@ def import_commit(iid):
             s.competitors.append(AssCompetitor(position=i, name=c["name"], domain=c["domain"], source="url",
                                                raw_fragment=c["raw_fragment"], is_alternative=i >= MAX_COMP))
         db_session.add(s)
+        new_ids.append(s)
         added += 1
     imp.committed = True
     db_session.commit()
+    _auto_checks([x.id for x in new_ids if x.brand_name and x.domain])
     return jsonify({"added": added, "url": url_for("ai_search_score.index")})
 
 
@@ -604,9 +712,9 @@ PILLAR_LABEL = {"P1": "Share of voice", "P2": "Recommended", "P3": "Consistency"
                 "P5": "Technical", "P6": "AI + direct traffic", "P7": "Web mentions"}
 PILLAR_TIP = {
     "P1": "Of all AI answers (ChatGPT, AI Overviews) that name any site in this set, the share that name this one. Relative: the leader gets 100. Weight 25%.",
-    "P2": "How the brand is positioned when named: Recommended (named best, in a recommended shortlist, or called popular / widely used / well established) 100 points, Mentioned (named neutrally or in passing) 30, Discouraged (warned against) 0. Averaged, damped below 15 answers, relative to the leader. Weight 20%.",
+    "P2": "How the brand is positioned when named: Recommended (named best, in a recommended shortlist, or called popular / widely used / well established, with no negative point) 100 points, Mixed (would be Recommended but the answer names a negative point, pricing and plan limits included) 50, Mentioned (named neutrally or in passing, no negative point) 30, Negative (a negative point with only a mention, or warned against) 0. Averaged, damped below 15 answers, relative to the leader. Weight 20%.",
     "P3": "Do AI answers agree on 6 key facts (what it does, products, best and worst things, who it is for, pricing)? Plain average of the agreement, relative to the leader. Needs 15+ answers on a platform; left out for the whole set if the brand has none. Weight 15%.",
-    "P4": "Monthly searches for the brand name in the report country (Brand Radar search demand, last 3 complete months), fixed log scale where 1M searches = 100; 20% is the 12-month trend. Weight 10%.",
+    "P4": "Current monthly search volume of the brand name in the report country (Brand Radar search demand; trend from the last 3 complete months of the timeline), fixed log scale where 1M searches = 100; 20% is the 12-month trend. Weight 10%.",
     "P5": "Brand site only: average of the Site Audit Health score and AI Discoverability score. Absolute. Weight 10%.",
     "P6": "AI-assistant + direct visits per month (fixed log scale, 10M = 100) 50%, AI share of all visits (relative) 30%, AI-visit trend vs the previous 12 months 20%. Weight 10%.",
     "P7": "Pages naming the brand in Brand Radar: web pages 50% (1M = 100), Reddit threads 25% (100k = 100), YouTube videos 25% (1k = 100), fixed log scale. Weight 10%.",
@@ -747,8 +855,21 @@ def report_overview(sid):
         return _no_report(sid)
     kw = {"snap": c.snap.id} if c.override else {}
     html = rp.overview(c, rp.raw_section(c, url_for("ai_search_score.report_csv", sid=sid, tab="Share of voice", **kw),
-                                         url_for("ai_search_score.report_csv_all", sid=sid, **kw)))
-    return render_template("ai_search_score/report.html", name=NAME, c=c, body=html, sub=None, mode="overview", gaps=c.gaps, nav=_nav())
+                                         url_for("ai_search_score.report_csv_all", sid=sid, **kw),
+                                         url_for("ai_search_score.report_rawdata", sid=sid, **kw),
+                                         inline=bool(request.args.get("inline")) or "python-requests" in (request.headers.get("User-Agent") or "")))
+    return render_template("ai_search_score/report.html", name=NAME, c=c, body=html, sub=None, mode="overview", portal_pw=portal_password(c.sub.domain), gaps=c.gaps, nav=_nav())
+
+
+@blueprint.route("/report/<int:sid>/rawdata.json")
+def report_rawdata(sid):
+    """Raw-data tab preview (first 150 rows per tab) — lazy-loaded by the overview instead of inlined."""
+    c = _report_ctx(sid) or abort(404)
+    T = rr.raw_tables(c)
+    LIM = 150
+    resp = jsonify({k: {"h": h, "r": rows[:LIM], "n": len(rows)} for k, (h, rows) in T.items()})
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    return resp
 
 
 @blueprint.route("/report/<int:sid>/<slug>")
@@ -761,7 +882,7 @@ def report_pillar(sid, slug):
     kw = {"snap": c.snap.id} if c.override else {}
     html += rp.raw_pillar(c, k, lambda t: url_for("ai_search_score.report_csv", sid=sid, tab=t, **kw),
                           url_for("ai_search_score.report_pillar_zip", sid=sid, slug=slug, **kw))
-    return render_template("ai_search_score/report.html", name=NAME, c=c, body=html, sub=k, mode="pillar", gaps=c.gaps, nav=_nav())
+    return render_template("ai_search_score/report.html", name=NAME, c=c, body=html, sub=k, mode="pillar", portal_pw=portal_password(c.sub.domain), gaps=c.gaps, nav=_nav())
 
 
 def _drawer_payload(c, args):

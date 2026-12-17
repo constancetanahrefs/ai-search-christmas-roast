@@ -72,6 +72,7 @@ Every capability the app uses, what it's for, and its v3 translation in `src/ahr
 | `ahrefs_site_explorer.traffic_breakdown` | P6 channels; AI referrers; landing pages | `POST /site-explorer/traffic-channels` / `traffic-sources` / `traffic-landing-pages` | ✅ (comparison = 2nd call). Needs Traffic Analytics for full rows |
 | `ahrefs_site_explorer.traffic_summary` | P6 monthly series | `POST /site-explorer/traffic-chart` `granularity=monthly` | ✅ drop `partial` points |
 | `ahrefs_site_explorer.metrics_by_country` | country detection | `GET /site-explorer/metrics-by-country` | ✅ |
+| `ahrefs_keywords_explorer.keywords_overview` | cleanup name check (branded volume) | `GET /keywords-explorer/overview` (`keyword,volume,global_volume`) | ✅ |
 | (not wrapped) Site Audit project creation | P5 setup | `POST /management/projects` (`project_name, mode, url, protocol`) | ✅ free |
 
 **What that means for scores on v3:** P7 is "not available" and the overall score re-weights over the
